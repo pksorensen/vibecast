@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.40](https://github.com/pksorensen/vibecast/compare/v0.1.39...v0.1.40) (2026-12-26)
+
+
+### Features
+
+* **agent:** a session interface for threads, with claude and a fake agent ([96f229f](https://github.com/pksorensen/vibecast/commit/96f229f2f661305ed29e282161ce440469305a6b))
+* **thread:** the worker behind long-lived threads ([bc4caae](https://github.com/pksorensen/vibecast/commit/bc4caae797358c192e9ad8834c650311ef248597))
+
+
+### Bug Fixes
+
+* **thread:** a running worker takes no input while the policy file says remote is off ([54dcf1b](https://github.com/pksorensen/vibecast/commit/54dcf1b4a66a6057b0cb1036daa308a918b27da5))
+* **thread:** check every id from the platform before it is typed or names a file ([137a08d](https://github.com/pksorensen/vibecast/commit/137a08d9cb3b999fc2390593a61fdd58a0370b84))
+* **thread:** keep an agent that is slow to appear, and make sure a given-up one never starts ([5c167a6](https://github.com/pksorensen/vibecast/commit/5c167a6b37b017a7ffe6d95e602ae6852f8f0ae0))
+* **thread:** say that an agent did not answer in time, not "signal: killed" ([5118e89](https://github.com/pksorensen/vibecast/commit/5118e89c01652d3b0c19a7ebd672cb207102d848))
+
 ## [0.1.39](https://github.com/pksorensen/vibecast/compare/v0.1.38...v0.1.39) (2026-11-25)
 
 
