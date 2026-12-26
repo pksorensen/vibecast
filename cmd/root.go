@@ -58,6 +58,12 @@ func Execute() {
 		case "viewers":
 			RunViewers()
 			return
+		case "thread":
+			RunThread(os.Args[2:])
+			return
+		case "agents":
+			RunAgents(os.Args[2:])
+			return
 		}
 	}
 
