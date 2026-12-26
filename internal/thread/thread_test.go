@@ -770,7 +770,7 @@ func TestServerAwayAndLostAnswers(t *testing.T) {
 	f.p.untilState("message-1", "accepted")
 	f.p.set(func() { f.p.loseAcks = 3 })
 	f.p.say("message-2", "busy 2")
-	f.p.untilState("message-2", "submitted")
+	f.p.untilEvent("message.submitted", 2) // as a state it can be gone at once: "accepted" may come in the same call
 	f.p.set(func() { f.p.down = true })
 	time.Sleep(2500 * time.Millisecond)
 	f.p.set(func() { f.p.down = false })
