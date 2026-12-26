@@ -172,6 +172,9 @@ func Probe(ctx context.Context) []Probed {
 		}
 		one, cancel := context.WithTimeout(ctx, 12*time.Second)
 		r, err := a.Preflight(one, bin)
+		if err != nil && one.Err() != nil {
+			err = fmt.Errorf("%s did not answer in time", a.BinaryName())
+		}
 		cancel()
 		p := Probed{Kind: a.Kind(), Version: r.Version, Ready: r.Ready && err == nil, Reason: r.Reason}
 		if err != nil {
