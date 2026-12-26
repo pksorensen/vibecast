@@ -176,7 +176,7 @@ func timings() timing {
 		requestWait: get("REQUEST_WAIT", 8*time.Minute),
 		lease:       get("LEASE", 20*time.Second),
 		ready:       get("READY", 80*time.Second),
-		submit:      get("SUBMIT", 45*time.Second),
+		submit:      get("SUBMIT", 90*time.Second),
 		flush:       get("FLUSH", time.Hour),
 		refused:     get("REFUSED", time.Minute),
 	}

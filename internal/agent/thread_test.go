@@ -67,6 +67,17 @@ func TestClaudeAcceptedNeedsTheConversation(t *testing.T) {
 	}
 }
 
+func TestClaudeTextIsTheAgentsOwn(t *testing.T) {
+	filler := `{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"No response requested."}]}}`
+	if got := (claudeDialect{}).row([]byte(filler)); got.text != "" {
+		t.Error(got.text)
+	}
+	failure := `{"type":"assistant","isApiErrorMessage":true,"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: overloaded"}]}}`
+	if got := (claudeDialect{}).row([]byte(failure)); got.text == "" {
+		t.Error("an error is hidden")
+	}
+}
+
 func TestClaudeLookupAfterTheEnd(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", home)

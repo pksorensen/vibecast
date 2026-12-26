@@ -323,7 +323,9 @@ func (claudeDialect) row(line []byte) row {
 		Origin    struct {
 			Kind string `json:"kind"`
 		} `json:"origin"`
-		Message struct {
+		APIError bool `json:"isApiErrorMessage"`
+		Message  struct {
+			Model   string          `json:"model"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 		Attachment struct {
@@ -349,6 +351,9 @@ func (claudeDialect) row(line []byte) row {
 		}
 		return out
 	case "assistant":
+		if r.Message.Model == "<synthetic>" && !r.APIError {
+			return row{} // filled in by the program, for instance after a broken turn
+		}
 		return row{time: r.Timestamp, text: strings.TrimSpace(claudeText(r.Message.Content))}
 	case "attachment":
 		// A message sent during a turn. The "queue-operation" row before it only says that the

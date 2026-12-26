@@ -34,6 +34,11 @@ func TestMain(m *testing.M) {
 			return 1
 		}
 		defer os.RemoveAll(testRoot)
+		bin := os.Getenv("VIBECAST_TEST_BIN") // a folder with both programs, already built
+		if bin != "" {
+			vibecastBin, fakeBin = filepath.Join(bin, "vibecast"), filepath.Join(bin, "vibecast-fake-agent")
+			return m.Run()
+		}
 		vibecastBin, fakeBin = filepath.Join(testRoot, "bin", "vibecast"), filepath.Join(testRoot, "bin", "vibecast-fake-agent")
 		for out, pkg := range map[string]string{vibecastBin: "../..", fakeBin: "../../tools/fake-agent"} {
 			if b, err := exec.Command("go", "build", "-buildvcs=false", "-o", out, pkg).CombinedOutput(); err != nil {
@@ -984,6 +989,34 @@ func TestJournalSurvivesATornLine(t *testing.T) {
 	j, st, _ = openJournal(dir, 1, c)
 	if st.HostSeq != 2 || len(j.out.pending) != 2 {
 		t.Errorf("after the torn line: %+v, %d events", st, len(j.out.pending))
+	}
+}
+
+func TestJournalStartsOverWhenItIsLong(t *testing.T) {
+	was := journalMax
+	journalMax = 2000
+	defer func() { journalMax = was }()
+	dir, _ := os.MkdirTemp(testRoot, "j")
+	c := newClient(&Spec{}, time.Second)
+	j, st, _ := openJournal(dir, 1, c)
+	add := func() {
+		st.HostSeq++
+		if err := j.write(st, []wireEvent{{HostSeq: st.HostSeq, Type: "a"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 50 {
+		add()
+	}
+	if j, _, _ := openJournal(dir, 1, c); len(j.out.pending) != 50 {
+		t.Fatalf("%d of 50 unsent events are left", len(j.out.pending))
+	}
+	j.out.mark(50)
+	add()
+	add()
+	j, st, _ = openJournal(dir, 1, c)
+	if j.size > 2000 || st.HostSeq != 52 || len(j.out.pending) != 2 {
+		t.Errorf("size %d, state %d, %d events", j.size, st.HostSeq, len(j.out.pending))
 	}
 }
 

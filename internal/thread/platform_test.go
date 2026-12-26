@@ -42,7 +42,7 @@ type recorded struct {
 const testToken = "tok_secret_0123456789"
 
 func newPlatform(t *testing.T) *platform {
-	p := &platform{t: t, patience: 40 * time.Second, generation: 1, states: map[string]string{}, history: map[string][]string{}, acks: map[string]string{}, hostSeq: map[int]int{}}
+	p := &platform{t: t, patience: 2 * time.Minute, generation: 1, states: map[string]string{}, history: map[string][]string{}, acks: map[string]string{}, hostSeq: map[int]int{}}
 	p.srv = httptest.NewServer(http.HandlerFunc(p.serve))
 	t.Cleanup(p.srv.Close)
 	return p

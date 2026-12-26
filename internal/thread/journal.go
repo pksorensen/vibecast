@@ -66,8 +66,12 @@ const (
 type journal struct {
 	path  string
 	saved []byte
+	size  int64
 	out   *outbox
 }
+
+// journalMax is when a journal starts over with only the state. A wake can last for days.
+var journalMax int64 = 16 << 20
 
 type journalLine struct {
 	State  json.RawMessage `json:"state,omitempty"`
@@ -84,6 +88,9 @@ func openJournal(dir string, generation int, c *client) (*journal, *state, error
 		return nil, nil, err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err == nil {
+		j.size = info.Size()
+	}
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -119,9 +126,16 @@ func (j *journal) write(st *state, events []wireEvent) error {
 	if err != nil {
 		return err
 	}
-	if err := agent.AppendLine(j.path, line); err != nil {
+	if j.size > journalMax && j.out.empty() { // the server has every event so far
+		j.size = 0
+		err = agent.WriteFile(j.path, append(line, '\n'))
+	} else {
+		err = agent.AppendLine(j.path, line)
+	}
+	if err != nil {
 		return err
 	}
+	j.size += int64(len(line)) + 1
 	j.saved = b
 	j.out.add(events)
 	return nil

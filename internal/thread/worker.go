@@ -33,7 +33,7 @@ const tokenFile = "token"
 
 const (
 	tickEvery  = 150 * time.Millisecond
-	closeGrace = 10 * time.Second // from asking the agent to end to killing it
+	closeGrace = 20 * time.Second // from asking the agent to end to killing it
 	longText   = 60_000           // bytes; longer messages are given as a file
 )
 
@@ -578,7 +578,7 @@ func (w *worker) loop(ctx context.Context) error {
 		if err := w.deliver(ctx); err != nil {
 			return err
 		}
-		w.checkStop()
+		w.checkStop(ctx)
 		if err := w.save(); err != nil {
 			return err
 		}
@@ -675,6 +675,7 @@ func (w *worker) onSession(e agent.Event) {
 			return
 		}
 		w.st.Ready = true
+		w.started = time.Now()
 		w.emit("agent.ready", e.At, map[string]any{
 			"agentKind": w.spec.AgentKind, "agentVersion": w.st.Version, "agentSessionId": e.Session, "resumed": w.st.Resumed,
 		})
@@ -826,7 +827,7 @@ func (w *worker) checkTyped() {
 			since = w.started
 		}
 		switch {
-		case h.Phase == typing && !h.Nudged && time.Since(since) > w.t.submit/10:
+		case h.Phase == typing && !h.Nudged && time.Since(since) > w.t.submit/20:
 			h.Nudged = true
 			if !w.term.Held() { // Enter would send what the person is typing
 				_ = w.talk.Nudge()
@@ -858,7 +859,7 @@ func (w *worker) checkTerminal() {
 }
 
 // checkStop decides whether the wake is over.
-func (w *worker) checkStop() {
+func (w *worker) checkStop(ctx context.Context) {
 	if !w.killAt.IsZero() && time.Now().After(w.killAt) && w.proc.Agent.Alive() {
 		log.Print("the agent did not end by itself")
 		_ = syscall.Kill(w.proc.Agent.Pid, syscall.SIGKILL)
@@ -890,7 +891,16 @@ func (w *worker) checkStop() {
 		return
 	}
 	if w.busy() == "" && len(w.waiting) == 0 && time.Since(w.st.LastTurn) >= w.t.idle {
-		w.stop(stopSleep)
+		// Something may have come in this moment. It costs less now than as a new wake.
+		last, cancel := context.WithTimeout(ctx, 5*time.Second)
+		items, err := w.c.inbox(last, w.spec.Generation, 0)
+		cancel()
+		if err == nil {
+			w.receive(items)
+		}
+		if w.st.Stopping == "" && w.busy() == "" && len(w.waiting) == 0 {
+			w.stop(stopSleep)
+		}
 	}
 }
 

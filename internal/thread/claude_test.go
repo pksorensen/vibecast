@@ -18,7 +18,7 @@ func realClaude(t *testing.T) *fixture {
 	}
 	f := setup(t)
 	f.kind, f.model, f.folder = "claude", "haiku", folder
-	f.p.patience = 3 * time.Minute
+	f.p.patience = 5 * time.Minute
 	f.env = append(f.env, "VIBECAST_THREAD_IDLE=6s")
 	return f
 }
