@@ -568,6 +568,57 @@ func TestMessageTakenInDuringATool(t *testing.T) {
 	}
 }
 
+// slowTmux puts something before the start of the agent in its pane.
+func (f *fixture) slowTmux(before string) {
+	f.t.Helper()
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	dir := filepath.Join(f.root, "shim")
+	os.MkdirAll(dir, 0o700)
+	shim := "#!/bin/bash\na=(\"$@\")\nif [[ \" $* \" == *\" new-session \"* ]]; then\n\tn=$((${#a[@]}-4))\n\ta=(\"${a[@]:0:n}\" bash -c '" + before + "; exec \"$@\"' bash \"${a[@]:n}\")\nfi\nexec " + real + " \"${a[@]}\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(shim), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	f.path = dir + ":" + f.path
+}
+
+func TestAnAgentThatIsSlowToAppearIsKept(t *testing.T) {
+	f := setup(t)
+	f.slowTmux("sleep 17")
+	f.p.patience = 40 * time.Second
+	f.p.say("message-1", "busy 5")
+	r := f.wake()
+	f.p.untilState("message-1", "accepted")
+	f.p.untilText("done being busy")
+	r.exits(ExitSlept)
+	f.once("message-1")
+}
+
+// The platform sends a message again that is reported absent, so nothing may start after that.
+func TestAnAgentThatDoesNotAppearCannotComeLater(t *testing.T) {
+	f := setup(t)
+	f.env = append(f.env, "VIBECAST_THREAD_READY=3s")
+	f.slowTmux("trap \"\" HUP; echo $$ >\"$HOME/pane\"; sleep 6")
+	t.Setenv("HOME", f.root)
+	f.p.patience = 40 * time.Second
+	f.p.say("message-1", "hello")
+	f.wake().exits(ExitCrashed)
+	if absent := fmt.Sprint(f.p.untilEvent("agent.exited", 1).Data["absent"]); absent != "[message-1]" {
+		t.Errorf("absent: %s", absent)
+	}
+	var pid int
+	b, _ := os.ReadFile(filepath.Join(f.root, "pane"))
+	if fmt.Sscan(string(b), &pid); pid == 0 {
+		t.Fatal("the pane never ran")
+	}
+	f.p.until("the pane's process to end", func() bool { return syscall.Kill(pid, 0) != nil })
+	if f.talk() != "" || f.agentPid() != 0 {
+		t.Error("the agent started after it was given up")
+	}
+}
+
 func TestAgentCrash(t *testing.T) {
 	f := setup(t)
 	f.p.say("message-1", "crash")

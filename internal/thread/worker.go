@@ -520,23 +520,10 @@ func agentEnviron(env []string, token string) []string {
 // findAgent finds out what became of an agent that another worker launched. It clears Launched
 // when the launch never happened.
 func (w *worker) findAgent() error {
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		if agent.ReadJSON(filepath.Join(w.gen, "agent.json"), &w.proc) == nil {
-			return nil
-		}
-		if _, err := os.Stat(filepath.Join(w.gen, "exit.json")); err == nil {
-			return nil
-		}
-		if time.Now().After(end) {
-			break
-		}
-	}
-	w.term.kill()
-	if _, err := os.Stat(filepath.Join(w.gen, "agent.json")); err == nil {
-		return errors.New("the agent started just as it was given up; try again")
+	if w.appears(5*time.Second) || !w.takeBack() {
+		return nil
 	}
 	// Nothing was started, so the message that was to go with it is still to be delivered.
-	_ = os.Remove(filepath.Join(w.gen, "launch.json"))
 	w.st.Launched = false
 	for k, h := range w.st.Items {
 		if h.Phase == typing {
@@ -544,6 +531,35 @@ func (w *worker) findAgent() error {
 		}
 	}
 	return w.save()
+}
+
+// appears waits for a sign that the agent was started.
+func (w *worker) appears(within time.Duration) bool {
+	for end := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
+		if agent.ReadJSON(filepath.Join(w.gen, "agent.json"), &w.proc) == nil {
+			return true
+		}
+		if _, err := os.Stat(filepath.Join(w.gen, "exit.json")); err == nil {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
+}
+
+// takeBack undoes a launch that has shown nothing yet. When it returns true, no agent runs and
+// none can start any more. The one who removes launch.json decides: `thread exec` starts nothing
+// without it.
+func (w *worker) takeBack() bool {
+	if w.appears(0) {
+		return false
+	}
+	if os.Remove(filepath.Join(w.gen, "launch.json")) != nil && w.appears(5*time.Second) {
+		return false // it was just starting
+	}
+	w.term.kill()
+	return !w.appears(500 * time.Millisecond)
 }
 
 // recoverCommands answers for a command that a killed worker was in the middle of.
@@ -885,7 +901,7 @@ func (w *worker) checkStop(ctx context.Context) {
 		if why := w.talk.Blocked(); why != "" {
 			log.Print(why)
 			w.stop(stopBlocked)
-		} else if time.Since(w.started) > w.t.ready {
+		} else if time.Since(w.started) > w.t.ready && w.proc.Agent.Pid != 0 { // see agentEnded for the other case
 			screen, _ := w.term.Capture()
 			log.Printf("the agent did not start in %v. Its screen:\n%s", w.t.ready, screen)
 			w.stop(stopBlocked)
@@ -946,7 +962,8 @@ func (w *worker) agentEnded() (agentExit, bool) {
 		return e, true
 	}
 	if w.proc.Agent.Pid == 0 {
-		if time.Since(w.started) > 15*time.Second {
+		// On a busy machine it can take long to appear. Nobody waits for it when the wake is over.
+		if (time.Since(w.started) > w.t.ready || w.st.Stopping != "") && w.takeBack() {
 			return agentExit{Code: 127}, true // tmux or the small parent never got going
 		}
 		return e, false
