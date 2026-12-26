@@ -76,6 +76,9 @@ func answerRequest(it inboxItem) string {
 }
 
 func (w *worker) receive(items []inboxItem) {
+	if len(items) > 0 && !w.remoteAllowed() {
+		return // without a receipt they come again
+	}
 	for _, it := range items {
 		key := itemKey(it)
 		if h := w.st.Items[key]; h != nil {
@@ -256,6 +259,10 @@ func (w *worker) deliver(ctx context.Context) error {
 		if h.Phase == typing && h.Kind == "message" {
 			return nil
 		}
+	}
+	if !w.remoteAllowed() {
+		w.waiting = nil // the server still has them, and the thread may sleep meanwhile
+		return nil
 	}
 	d := w.waiting[0]
 	err := w.talk.Deliver(ctx, d.text, func() error {

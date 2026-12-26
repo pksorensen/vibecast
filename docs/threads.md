@@ -16,8 +16,11 @@ is separate from broadcasts and jobs: no lobby, no ttyd, no stream, no job hooks
 ## The specification
 
 A JSON file with mode 0600: `server`, `token`, `threadId`, `generation`, `folder`, `agentKind`,
-`agentSessionId` (absent the first time), `model`, `effort`, `permissionPolicy` (`ask` or `auto`)
-and `stateDir`.
+`agentSessionId` (absent the first time), `model`, `effort`, `permissionPolicy` (`ask` or `auto`),
+`stateDir` and `policyFile`.
+
+`policyFile` is the runner's own policy. While it says `"remote": false`, or cannot be read, the
+worker takes in no messages, answers or commands. They stay on the platform.
 
 ## Exit codes
 

@@ -61,6 +61,7 @@ type fixture struct {
 	session           string
 	env               []string
 	path              string
+	policyFile        string
 	logs              bytes.Buffer
 }
 
@@ -121,7 +122,7 @@ type running struct {
 func (f *fixture) wake() *running {
 	f.t.Helper()
 	spec := Spec{Server: f.p.srv.URL, Token: f.token(), ThreadID: f.id, Generation: f.p.generation, Folder: f.folder,
-		AgentKind: f.kind, Model: f.model, AgentSessionID: f.session, PermissionPolicy: f.policy, StateDir: f.state}
+		AgentKind: f.kind, Model: f.model, AgentSessionID: f.session, PermissionPolicy: f.policy, StateDir: f.state, PolicyFile: f.policyFile}
 	file := filepath.Join(f.root, "spec.json")
 	b, _ := json.Marshal(spec)
 	if err := os.WriteFile(file, b, 0o600); err != nil {

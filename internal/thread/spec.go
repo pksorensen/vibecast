@@ -47,7 +47,7 @@ type Spec struct {
 	Effort           string `json:"effort"`
 	PermissionPolicy string `json:"permissionPolicy"`
 	StateDir         string `json:"stateDir"`
-	PolicyFile       string `json:"policyFile"` // for shell commands, which are not built yet
+	PolicyFile       string `json:"policyFile"` // the runner's; only "remote" is read
 }
 
 var threadIDRe = regexp.MustCompile(`^thr_[a-z2-7]{20}$`)

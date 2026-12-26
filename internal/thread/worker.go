@@ -66,6 +66,8 @@ type worker struct {
 	started time.Time
 	esc     time.Time // when Escape was sent
 	gone    map[string]time.Time
+
+	refusing bool // the policy file has remote input switched off
 }
 
 func newWorker(s *Spec, dir threadDir, generation int, a agent.ThreadAdapter, c *client, t timing) (*worker, error) {
