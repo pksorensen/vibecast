@@ -791,7 +791,7 @@ func TestReceiptLostWithItsGeneration(t *testing.T) {
 	f.p.say("message-1", "busy 1")
 	r := f.wake()
 	f.p.untilEvent("agent.ready", 1)
-	f.p.untilState("message-1", "submitted")
+	f.p.untilEvent("message.submitted", 1)
 	f.p.set(func() { f.p.down = true; f.p.states["message-1"] = "leased" })
 	r.exits(ExitSlept)
 	f.p.set(func() {
