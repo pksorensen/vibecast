@@ -1034,7 +1034,7 @@ func (w *worker) finish(exit agentExit) error {
 			code, reason = ExitSlept, "stopped" // the person ended it at the terminal
 		}
 	}
-	data := map[string]any{"code": exit.Code, "clean": exit.Signal == "" && reason != "crashed", "reason": reason}
+	data := map[string]any{"code": exit.Code, "clean": reason != "crashed", "reason": reason}
 	if len(absent) > 0 {
 		slices.Sort(absent)
 		data["absent"] = absent

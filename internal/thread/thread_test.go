@@ -504,7 +504,7 @@ func TestAgentKilledWithQueuedMessage(t *testing.T) {
 
 func TestMessageTakenInDuringATool(t *testing.T) {
 	f := setup(t)
-	f.p.say("message-1", "tool 2")
+	f.p.say("message-1", "tool 8")
 	r := f.wake()
 	f.p.untilEvent("tool.started", 1)
 	f.p.say("message-2", "by the way")
@@ -551,6 +551,26 @@ func TestKilledWorkerIsFollowedByAnother(t *testing.T) {
 	}
 	f.once("message-1")
 	f.once("message-2")
+}
+
+func TestAStoppedWorkerLeavesTheAgent(t *testing.T) {
+	f := setup(t)
+	f.p.say("message-1", "tool 6")
+	r := f.wake()
+	f.p.untilState("message-1", "accepted")
+	pid := f.agentPid()
+	r.cmd.Process.Signal(syscall.SIGTERM)
+	r.exits(143) // the runner reads this as: start it again
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatal("the agent went down with the worker")
+	}
+	r = f.wake()
+	f.p.untilText("tool")
+	r.exits(ExitSlept)
+	if f.agentPid() != pid || len(f.p.all("agent.exited")) != 1 {
+		t.Error("the agent did not live on")
+	}
+	f.once("message-1")
 }
 
 func TestRequestSurvivesTheWorker(t *testing.T) {
@@ -919,6 +939,92 @@ func TestReleaseGivesTheSessionBack(t *testing.T) {
 	if e := f.p.untilEvent("agent.exited", 1); e.Data["reason"] != "stopped" {
 		t.Errorf("agent.exited: %v", e.Data)
 	}
+}
+
+// ── What the user's folder and the runner see ────────────────────────────────
+
+func TestNothingIsWrittenInTheFolder(t *testing.T) {
+	f := setup(t)
+	f.p.say("message-1", "hello")
+	f.wake().exits(ExitSlept)
+	if left, _ := os.ReadDir(f.folder); len(left) != 0 {
+		t.Errorf("left in the folder: %v", left)
+	}
+}
+
+// The user can have vibecast's plugin installed. Its hooks must do nothing in a thread, or they
+// would hold the agent in its turn and commit its work.
+func TestJobHooksAreSilentInAThread(t *testing.T) {
+	f := setup(t)
+	git := func(args ...string) string {
+		c := exec.Command("git", append([]string{"-C", f.folder, "-c", "user.name=t", "-c", "user.email=t@example.test"}, args...)...)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return string(out)
+	}
+	git("init", "-q")
+	git("commit", "-q", "--allow-empty", "-m", "start")
+	os.WriteFile(filepath.Join(f.folder, "work.txt"), []byte("not committed"), 0o600)
+	for _, event := range []string{"stop", "session", "tool", "permission-request"} {
+		c := exec.Command(vibecastBin, "hook", event)
+		c.Dir = f.folder
+		c.Env = append(f.environ(), "VIBECAST_THREAD_ID="+f.id, "AGENTICS_JOB_ID=job-1", "AGENTICS_JOB_MODE=1", "AGENTICS_AUTO_GIT=1")
+		c.Stdin = strings.NewReader(`{"hook_event_name":"Stop","session_id":"x","cwd":"` + f.folder + `"}`)
+		if out, err := c.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Errorf("hook %s: %q %v", event, out, err)
+		}
+	}
+	if s := git("status", "--short"); strings.TrimSpace(s) != "?? work.txt" {
+		t.Errorf("git status: %q", s)
+	}
+	if n := strings.Count(git("log", "--oneline"), "\n"); n != 1 {
+		t.Errorf("%d commits", n)
+	}
+	if exists(filepath.Join(f.root, "home")) {
+		t.Error("the job hooks left state behind")
+	}
+}
+
+func TestListAndProbeAsJSON(t *testing.T) {
+	f := setup(t)
+	f.env = append(f.env, "VIBECAST_THREAD_IDLE=1m")
+	f.p.say("message-1", "hello")
+	r := f.wake()
+	f.p.untilState("message-1", "accepted")
+	read := func(v any, args ...string) {
+		c := exec.Command(vibecastBin, args...)
+		c.Env = f.environ()
+		out, err := c.Output()
+		if err != nil || json.Unmarshal(out, v) != nil {
+			t.Fatalf("%v: %s %v", args, out, err)
+		}
+		t.Logf("%v: %s", args, out)
+	}
+	var list struct{ Threads []map[string]any }
+	read(&list, "thread", "list", "--state", f.state, "--json")
+	self := agent.FindProcess(r.cmd.Process.Pid)
+	if len(list.Threads) != 1 {
+		t.Fatal(list)
+	}
+	if l := list.Threads[0]; l["threadId"] != f.id || l["generation"] != 1.0 || l["pid"] != float64(self.Pid) ||
+		l["startTime"] != float64(self.StartTime) || l["bootId"] != self.BootID || l["agentAlive"] != true {
+		t.Errorf("%v, want %+v", l, self)
+	}
+	var probe struct{ Agents []map[string]any }
+	read(&probe, "agents", "probe", "--json")
+	found := false
+	for _, a := range probe.Agents {
+		if a["kind"] == "fake" {
+			found = a["ready"] == true && a["version"] == "0.1.0"
+		}
+	}
+	if !found {
+		t.Errorf("%v", probe)
+	}
+	f.p.command("command-sleep", "sleep")
+	r.exits(ExitSlept)
 }
 
 // ── Small parts ──────────────────────────────────────────────────────────────

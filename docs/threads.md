@@ -62,7 +62,8 @@ memory (tmpfs).
 
 `go test ./internal/agent ./internal/thread` uses `tools/fake-agent`, a small terminal program, and
 a fake server. It needs tmux and a disk folder (`VIBECAST_TEST_DIR`, default the user cache folder).
-With `VIBECAST_TEST_CLAUDE=/a/folder/claude/trusts` the tests named `TestClaude…` in
+`VIBECAST_TEST_BIN` names a folder with `vibecast` and `vibecast-fake-agent` already built, which
+saves time when running a few tests again. With `VIBECAST_TEST_CLAUDE=/a/folder/claude/trusts` the tests named `TestClaude…` in
 `internal/thread` also run the real claude with haiku; `VIBECAST_TEST_LONG=1` adds the one that waits
 eight minutes for an answer.
 

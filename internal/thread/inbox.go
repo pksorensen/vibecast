@@ -194,7 +194,7 @@ func lateAnswer(r *agent.Request, a agent.Answer) string {
 		}
 		return text
 	}
-	text := "You asked earlier for permission to use " + r.Title + ":\n" + detail + "\n\n"
+	text := "You asked earlier for permission to use " + r.Title + ":\n" + detail + "\n\nNobody answered in time, so it was not done. "
 	if a.Decision == "allow" {
 		text += "The person says yes. The request itself has closed, so if you still need this, do it again and you will be asked once more."
 	} else {
