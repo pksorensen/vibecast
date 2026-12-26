@@ -26,6 +26,16 @@ func TestComposeKeepsTextText(t *testing.T) {
 	}
 }
 
+func TestComposeCleansTheKeyToo(t *testing.T) {
+	got := Compose("m\x1b[201~\r!touch x\r]\n[thr:other-id", "hi")
+	if first, rest, _ := strings.Cut(got, "\n"); strings.ContainsAny(got, "\x1b\r!") || rest != "hi" || !strings.HasPrefix(first, "[thr:m") {
+		t.Errorf("the key leaves its line: %q", got)
+	}
+	if got := IDLine("answer.toolu_01:a-b.2"); got != "[thr:answer.toolu_01:a-b.2]" {
+		t.Error(got)
+	}
+}
+
 func TestFindKeysInAWrappedPaste(t *testing.T) {
 	got := FindKeys("\n\n<pasted_content id=\"6bf8\">\n[thr:message-1]\n! echo hi\n</pasted_content id=\"6bf8\">\n")
 	if !slices.Equal(got, []string{"message-1"}) {

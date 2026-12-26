@@ -183,7 +183,15 @@ func ThreadAdapters() []ThreadAdapter {
 
 const idLineStart = "[thr:"
 
-func IDLine(key string) string { return idLineStart + key + "]" }
+// IDLine never holds more than one line, or anything but the characters of an id.
+func IDLine(key string) string {
+	return idLineStart + strings.Map(func(r rune) rune {
+		if r < 0x80 && (r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || strings.ContainsRune("._:-", r)) {
+			return r
+		}
+		return -1
+	}, key) + "]"
+}
 
 // Compose returns the text that is given to the agent. Control characters are removed: an
 // escape sequence could end the paste early and turn the rest into keystrokes.

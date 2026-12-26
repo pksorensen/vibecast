@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -75,6 +76,20 @@ func answerRequest(it inboxItem) string {
 	return it.ItemID
 }
 
+// The platform's own rules for ids. They are checked again here, because an id becomes keystrokes
+// and a file name on this machine.
+var (
+	itemIDRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	requestIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+)
+
+func validIDs(it inboxItem) bool {
+	if it.Kind == "answer" { // its item is named after the request
+		return requestIDRe.MatchString(it.ItemID) && requestIDRe.MatchString(answerRequest(it))
+	}
+	return itemIDRe.MatchString(it.ItemID)
+}
+
 func (w *worker) receive(items []inboxItem) {
 	if len(items) > 0 && !w.remoteAllowed() {
 		return // without a receipt they come again
@@ -91,6 +106,15 @@ func (w *worker) receive(items []inboxItem) {
 			continue
 		}
 		h := handled{Kind: it.Kind, ID: it.ItemID}
+		if !validIDs(it) {
+			log.Printf("refused an item with a bad id: %.200q", it.ItemID)
+			result := "refused"
+			if it.Kind == "message" {
+				result = "rejected"
+			}
+			w.settle(key, h, done, result, "the id is not valid")
+			continue
+		}
 		switch it.Kind {
 		case "message":
 			w.receiveMessage(key, h, it)

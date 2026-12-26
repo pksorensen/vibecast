@@ -50,7 +50,12 @@ type Spec struct {
 	PolicyFile       string `json:"policyFile"` // the runner's; only "remote" is read
 }
 
-var threadIDRe = regexp.MustCompile(`^thr_[a-z2-7]{20}$`)
+var (
+	threadIDRe = regexp.MustCompile(`^thr_[a-z2-7]{20}$`)
+	// These come from the platform and end up in a file name and on the agent's command line.
+	sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$`)
+	argumentRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,99}$`)
+)
 
 func LoadSpec(path string) (*Spec, error) {
 	st, err := os.Stat(path)
@@ -73,6 +78,12 @@ func LoadSpec(path string) (*Spec, error) {
 		return nil, errors.New("server or token is missing")
 	case !filepath.IsAbs(s.Folder) || !filepath.IsAbs(s.StateDir):
 		return nil, errors.New("folder and stateDir must be absolute paths")
+	case s.AgentSessionID != "" && !sessionIDRe.MatchString(s.AgentSessionID):
+		return nil, errors.New("agentSessionId is invalid")
+	case s.Model != "" && !argumentRe.MatchString(s.Model):
+		return nil, errors.New("model is invalid")
+	case s.Effort != "" && !argumentRe.MatchString(s.Effort):
+		return nil, errors.New("effort is invalid")
 	case s.PermissionPolicy != "ask" && s.PermissionPolicy != "auto":
 		return nil, errors.New(`permissionPolicy must be "ask" or "auto"`)
 	}
