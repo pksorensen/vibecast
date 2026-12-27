@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.41](https://github.com/pksorensen/vibecast/compare/v0.1.40...v0.1.41) (2026-12-27)
+
+
+### Bug Fixes
+
+* **auth:** send the saved login with every call about a session ([8af8156](https://github.com/pksorensen/vibecast/commit/8af8156b4a2b15754ba8b432a86749b7a2b86b82))
+
 ## [0.1.40](https://github.com/pksorensen/vibecast/compare/v0.1.39...v0.1.40) (2026-12-26)
 
 
