@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/pksorensen/vibecast/internal/thread"
 )
@@ -91,18 +92,43 @@ func runThread(args []string) int {
 	return 0
 }
 
-// RunAgents handles "vibecast agents probe".
+const agentsUsage = `usage: vibecast agents probe [--json]
+       vibecast agents choices [--json]`
+
+// RunAgents handles "vibecast agents".
 func RunAgents(args []string) {
-	if len(args) == 0 || args[0] != "probe" {
-		fmt.Fprintln(os.Stderr, "usage: vibecast agents probe [--json]")
-		os.Exit(1)
+	name := ""
+	if len(args) > 0 {
+		name = args[0]
 	}
-	found := thread.Probe(context.Background())
-	if len(args) > 1 && args[1] == "--json" {
-		if err := thread.PrintJSON(os.Stdout, map[string]any{"agents": found}); err != nil {
+	asJSON := len(args) > 1 && args[1] == "--json"
+	printJSON := func(agents any) {
+		if err := thread.PrintJSON(os.Stdout, map[string]any{"agents": agents}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	}
+	switch name {
+	case "probe":
+	case "choices":
+		found := thread.Choices()
+		if asJSON {
+			printJSON(found)
+			return
+		}
+		for _, a := range found {
+			for _, m := range a.Models {
+				fmt.Printf("%s %s efforts=%s\n", a.Kind, m.ID, strings.Join(m.Efforts, ","))
+			}
+		}
+		return
+	default:
+		fmt.Fprintln(os.Stderr, agentsUsage)
+		os.Exit(1)
+	}
+	found := thread.Probe(context.Background())
+	if asJSON {
+		printJSON(found)
 		return
 	}
 	for _, a := range found {

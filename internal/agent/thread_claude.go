@@ -21,6 +21,7 @@ type claudeThread struct{}
 
 func (claudeThread) Kind() Kind                     { return KindClaude }
 func (claudeThread) BinaryName() string             { return "claude" }
+func (claudeThread) Models() []Model                { return claudeModels }
 func (claudeThread) NewSessionID() string           { return util.GenerateUUIDv4() }
 func (claudeThread) ResumeCommand(id string) string { return "claude --resume " + id }
 

@@ -9,9 +9,30 @@ is separate from broadcasts and jobs: no lobby, no ttyd, no stream, no job hooks
 | `vibecast thread list --state DIR [--json]` | Living workers, and agents that have lost theirs |
 | `vibecast thread attach ID [--state DIR]` | Open the running terminal. Messages from the web wait until you leave (Ctrl-b d) |
 | `vibecast thread release ID [--state DIR]` | End the agent and print the command to carry on without vibecast |
-| `vibecast agents probe [--json]` | Installed agents that can run threads, with version and sign-in state |
+| `vibecast agents probe [--json]` | Installed agents that can run threads, with version, sign-in state and models |
+| `vibecast agents choices [--json]` | The models and efforts of every agent with a known list, installed or not |
 
 `thread hook` and `thread exec` are called by vibecast itself.
+
+## Models
+
+`agents choices --json` starts nothing and uses no network, so a runner can ask while no thread is
+awake. `agents probe --json` has the same `models` on each agent.
+
+```json
+{"agents": [{"kind": "fake", "models": [
+  {"id": "fake-large", "label": "Fake Large", "efforts": ["low", "high"], "defaultEffort": "low"},
+  {"id": "fake-small", "label": "Fake Small", "efforts": []}
+]}]}
+```
+
+- `id` is what `model` in the specification takes. `label` and `defaultEffort` are optional.
+- No `models`: the list is unknown. `[]`: none can be used.
+- No `efforts`: unknown. `[]`: the model has no effort setting.
+
+An agent without a list is left out of `choices`. The lists are in the adapters
+(`internal/agent`); claude's is in `claude.go`, beside the check of `--effort`. The kind `fake` is
+the test agent and is always in `choices`, so match on the agents you know are installed.
 
 ## The specification
 

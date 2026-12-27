@@ -22,11 +22,18 @@ type fakeThread struct{}
 
 func (fakeThread) Kind() Kind                     { return KindFake }
 func (fakeThread) BinaryName() string             { return "vibecast-fake-agent" }
+func (fakeThread) Models() []Model                { return fakeModels }
 func (fakeThread) Environ(env []string) []string  { return env }
 func (fakeThread) NewSessionID() string           { return "fake-" + util.GenerateUUIDv4() }
 func (fakeThread) ResumeCommand(id string) string { return "vibecast-fake-agent --resume " + id }
 func (fakeThread) OpenBy(id string) int           { return openWith(id, "--resume", "--new") }
 func (fakeThread) Attach(rt Runtime) Session      { return &terminalSession{rt: rt, d: fakeDialect{}} }
+
+// One model with an effort setting and one without.
+var fakeModels = []Model{
+	{ID: "fake-large", Label: "Fake Large", Efforts: []string{"low", "high"}, DefaultEffort: "low"},
+	{ID: "fake-small", Label: "Fake Small", Efforts: []string{}},
+}
 
 func fakeHome() string {
 	if d := os.Getenv("FAKE_AGENT_HOME"); d != "" {

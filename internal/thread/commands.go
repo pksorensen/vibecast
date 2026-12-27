@@ -160,6 +160,25 @@ type Probed struct {
 	Version string     `json:"version,omitempty"`
 	Ready   bool       `json:"ready"`
 	Reason  string     `json:"reason,omitempty"`
+	// Models is left out when unknown; an empty list means that none can be used.
+	Models []agent.Model `json:"models,omitzero"`
+}
+
+type Choice struct {
+	Kind   agent.Kind    `json:"kind"`
+	Models []agent.Model `json:"models"`
+}
+
+// Choices reports the models of every agent that has a known list. It starts nothing and needs
+// neither the agents nor a network, so a runner can ask while no thread is awake.
+func Choices() []Choice {
+	out := []Choice{}
+	for _, a := range agent.ThreadAdapters() {
+		if m := a.Models(); m != nil {
+			out = append(out, Choice{Kind: a.Kind(), Models: m})
+		}
+	}
+	return out
 }
 
 // Probe reports the installed agents that can run threads.
@@ -176,7 +195,7 @@ func Probe(ctx context.Context) []Probed {
 			err = fmt.Errorf("%s did not answer in time", a.BinaryName())
 		}
 		cancel()
-		p := Probed{Kind: a.Kind(), Version: r.Version, Ready: r.Ready && err == nil, Reason: r.Reason}
+		p := Probed{Kind: a.Kind(), Version: r.Version, Ready: r.Ready && err == nil, Reason: r.Reason, Models: a.Models()}
 		if err != nil {
 			p.Reason = err.Error()
 		}

@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/pksorensen/vibecast/internal/util"
@@ -110,8 +111,17 @@ func claudeSessionIDFlag(sessionID string) string {
 // They double as valid --model aliases, so the mapping is identity for known tiers.
 var claudeValidModelTiers = map[string]bool{"haiku": true, "sonnet": true, "opus": true}
 
-// claudeValidEfforts are the effort levels Claude Code accepts (claude --effort <level>).
-var claudeValidEfforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+// claudeEfforts are the effort levels Claude Code accepts (claude --effort <level>), lowest first.
+var claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// claudeModels is what a person can choose. The ids are Claude Code's own aliases and always mean
+// its newest model of that name.
+var claudeModels = []Model{
+	{ID: "fable", Label: "Fable", Efforts: claudeEfforts},
+	{ID: "opus", Label: "Opus", Efforts: claudeEfforts},
+	{ID: "sonnet", Label: "Sonnet", Efforts: claudeEfforts},
+	{ID: "haiku", Label: "Haiku", Efforts: claudeEfforts},
+}
 
 // claudeModelFlag maps the per-station model config to a `claude --model` flag. A specific
 // model id wins when set (passed through for the provider to honor or reject); otherwise the
@@ -137,8 +147,8 @@ func claudeEffortFlag(effort string) string {
 	if e == "" {
 		return ""
 	}
-	if !claudeValidEfforts[e] {
-		logDebug("[claude-cmd] dropping effort %q: not in low|medium|high|xhigh|max\n", effort)
+	if !slices.Contains(claudeEfforts, e) {
+		logDebug("[claude-cmd] dropping effort %q: not in %s\n", effort, strings.Join(claudeEfforts, "|"))
 		return ""
 	}
 	return " --effort " + e

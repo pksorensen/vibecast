@@ -34,6 +34,16 @@ type Readiness struct {
 	Reason  string
 }
 
+// Model is one a person can choose for an agent. A runner passes it on to the platform unchanged.
+type Model struct {
+	ID    string `json:"id"` // what ThreadLaunch.Model takes
+	Label string `json:"label,omitempty"`
+	// Efforts: nil means unknown, empty means that the model has no effort setting. omitzero keeps
+	// the two apart; omitempty would not.
+	Efforts       []string `json:"efforts,omitzero"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
+}
+
 type ThreadLaunch struct {
 	Folder    string
 	Dir       string // the wake's own folder, outside the repository
@@ -51,6 +61,9 @@ type ThreadLaunch struct {
 type ThreadAdapter interface {
 	Kind() Kind
 	BinaryName() string
+	// Models is what the agent can be asked to use, known without the agent or a network. nil means
+	// unknown, empty means that none can be used.
+	Models() []Model
 	Preflight(ctx context.Context, bin string) (Readiness, error)
 	// Plan writes the agent's own configuration into in.Dir and returns the command line.
 	Plan(bin string, in ThreadLaunch) ([]string, error)

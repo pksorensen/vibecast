@@ -314,6 +314,8 @@ func TestMessageTextIsNeverACommand(t *testing.T) {
 // An id is as foreign as a text: it is typed with the message, and names a file for a long one.
 func TestIdsFromThePlatformAreChecked(t *testing.T) {
 	f := setup(t)
+	// Refused items do not keep the agent awake, and there are five of them before the last message.
+	f.env = append(f.env, "VIBECAST_THREAD_IDLE=15s")
 	marker := filepath.Join(f.folder, "ran")
 	victim := filepath.Join(f.root, "victim")
 	os.MkdirAll(victim, 0o700)
@@ -1119,6 +1121,9 @@ func TestListAndProbeAsJSON(t *testing.T) {
 	for _, a := range probe.Agents {
 		if a["kind"] == "fake" {
 			found = a["ready"] == true && a["version"] == "0.1.0"
+			if m, _ := a["models"].([]any); len(m) != 2 {
+				t.Errorf("the probe has models %v", a["models"])
+			}
 		}
 	}
 	if !found {
@@ -1126,6 +1131,48 @@ func TestListAndProbeAsJSON(t *testing.T) {
 	}
 	f.p.command("command-sleep", "sleep")
 	r.exits(ExitSlept)
+}
+
+// The runner reads this with no agent installed, and tells "unknown" from "none".
+func TestChoicesAsJSON(t *testing.T) {
+	c := exec.Command(vibecastBin, "agents", "choices", "--json")
+	c.Env = []string{"PATH=" + t.TempDir(), "HOME=" + t.TempDir()}
+	out, err := c.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	if err := json.Compact(&got, out); err != nil {
+		t.Fatal(err)
+	}
+	efforts := `"efforts":["low","medium","high","xhigh","max"]`
+	want := `{"agents":[{"kind":"claude","models":[` +
+		`{"id":"fable","label":"Fable",` + efforts + `},` +
+		`{"id":"opus","label":"Opus",` + efforts + `},` +
+		`{"id":"sonnet","label":"Sonnet",` + efforts + `},` +
+		`{"id":"haiku","label":"Haiku",` + efforts + `}]},` +
+		`{"kind":"fake","models":[` +
+		`{"id":"fake-large","label":"Fake Large","efforts":["low","high"],"defaultEffort":"low"},` +
+		`{"id":"fake-small","label":"Fake Small","efforts":[]}]}]}`
+	if got.String() != want {
+		t.Errorf("got  %s\nwant %s", got.String(), want)
+	}
+}
+
+func TestUnknownModelsAreLeftOut(t *testing.T) {
+	for _, c := range []struct {
+		models []agent.Model
+		want   string
+	}{
+		{nil, `{"kind":"x","ready":false}`},
+		{[]agent.Model{}, `{"kind":"x","ready":false,"models":[]}`},
+		{[]agent.Model{{ID: "m"}}, `{"kind":"x","ready":false,"models":[{"id":"m"}]}`},
+		{[]agent.Model{{ID: "m", Efforts: []string{}}}, `{"kind":"x","ready":false,"models":[{"id":"m","efforts":[]}]}`},
+	} {
+		if b, err := json.Marshal(Probed{Kind: "x", Models: c.models}); err != nil || string(b) != c.want {
+			t.Errorf("%s %v, want %s", b, err, c.want)
+		}
+	}
 }
 
 // ── Small parts ──────────────────────────────────────────────────────────────
