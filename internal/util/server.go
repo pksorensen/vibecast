@@ -127,15 +127,24 @@ func AgenticsToken() string {
 	return strings.TrimSpace(os.Getenv("AGENTICS_TOKEN"))
 }
 
-// ApplyAgenticsToken sets "Authorization: Bearer $AGENTICS_TOKEN" on req when the env
-// var is set and reports whether it did. Every call vibecast makes to /api/lives/* goes
-// through this so an embedded ALP server can bind the call to the runner's job token.
+// LoginToken returns the token of the person signed in with "vibecast login", or "".
+// Package auth sets it; auth imports util, so util cannot call it directly.
+var LoginToken = func() string { return "" }
+
+// ApplyAgenticsToken sets "Authorization: Bearer …" on req and reports whether it did:
+// the runner's $AGENTICS_TOKEN, else the saved login of the person streaming. Every call
+// vibecast makes to /api/lives/* goes through this, so the server can tell whose session
+// is being written to.
 func ApplyAgenticsToken(req *http.Request) bool {
-	if t := AgenticsToken(); t != "" {
-		req.Header.Set("Authorization", "Bearer "+t)
-		return true
+	t := AgenticsToken()
+	if t == "" {
+		t = LoginToken()
 	}
-	return false
+	if t == "" {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+t)
+	return true
 }
 
 // BroadcastEnabled reports whether the live broadcast (terminal-relay WebSocket, legacy

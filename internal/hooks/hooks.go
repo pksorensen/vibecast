@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pksorensen/vibecast/internal/auth"
 	"github.com/pksorensen/vibecast/internal/control"
 	"github.com/pksorensen/vibecast/internal/session"
 	"github.com/pksorensen/vibecast/internal/telemetry"
@@ -412,12 +411,7 @@ func extractUsageFromTranscript(lines []map[string]interface{}) map[string]inter
 // when set (an embedded ALP server binds the call to the job by it), otherwise the
 // saved login token as before.
 func setLivesAuth(req *http.Request) {
-	if util.ApplyAgenticsToken(req) {
-		return
-	}
-	if token, _, authErr := auth.GetValidToken(); authErr == nil && token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
+	util.ApplyAgenticsToken(req)
 }
 
 // HookPostMetadata posts metadata to the server.

@@ -21,6 +21,16 @@ import (
 	"github.com/pksorensen/vibecast/internal/util"
 )
 
+func init() {
+	util.LoginToken = func() string {
+		token, _, err := GetValidToken()
+		if err != nil {
+			return ""
+		}
+		return token
+	}
+}
+
 func authFilePath() string {
 	return filepath.Join(session.VibecastDir(), "auth.json")
 }

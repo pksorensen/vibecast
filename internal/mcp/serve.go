@@ -121,9 +121,7 @@ func uploadWorkspaceArchive(cwd, serverBase, streamID string) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/zip")
-	if token := os.Getenv("AGENTICS_TOKEN"); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
+	util.ApplyAgenticsToken(req)
 
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Do(req)
