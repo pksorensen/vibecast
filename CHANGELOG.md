@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.42](https://github.com/pksorensen/vibecast/compare/v0.1.41...v0.1.42) (2026-12-27)
+
+
+### Features
+
+* **thread:** list the models and efforts an agent can use ([ba170c5](https://github.com/pksorensen/vibecast/commit/ba170c5f0e9c146f5a5f481b37a29336e37f3cc4))
+
 ## [0.1.41](https://github.com/pksorensen/vibecast/compare/v0.1.40...v0.1.41) (2026-12-27)
 
 
