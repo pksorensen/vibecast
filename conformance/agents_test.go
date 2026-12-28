@@ -101,6 +101,33 @@ func TestConformance(t *testing.T) {
 	}
 }
 
+// TestAgentStartsAtOnce: an agent that runs its SessionStart hook the moment it starts must
+// still be heard. The hook finds the stream through the session file, so that file must exist
+// before the agent does. A stand-in for claude makes the order certain, which a real one does not.
+func TestAgentStartsAtOnce(t *testing.T) {
+	bin := t.TempDir()
+	script := `#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = --session-id ] && id=$2; shift; done
+printf '{"session_id":"%s","cwd":"%s","source":"startup"}' "$id" "$PWD" |
+  VIBECAST_HOME="$PWD/../home" ` + vibecastBin + ` hook session
+exec sleep 600
+`
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	sess, mock := bringLive(t, "claude", harness.LaunchConfig{PromptShare: true, ShareInfo: true})
+	waitFor(t, 10*time.Second, "session_start from an agent that starts at once", func() bool {
+		for _, e := range mock.MetadataPostsOfSubtype("session_start") {
+			if id, _ := e.Decoded["claudeSessionId"].(string); id != "" && e.Decoded["sessionId"] == sess.SessionID {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // bringLive launches vibecast for the agent under a fresh mock server, starts streaming,
 // and waits until it is live. It registers cleanup so that on failure the agent panes and
 // everything the mock recorded are dumped BEFORE the private tmux server is torn down.
@@ -777,6 +804,14 @@ func scenarioC10(t *testing.T, agent string) {
 	}
 	t.Logf("phase before stop: %s", ph)
 
+	// The next job goes on with this conversation, so the end must name it. An agent that makes
+	// its own id has none before its first turn.
+	conversation := ""
+	if ids := sess.PaneClaudeSessionIDs(); len(ids) > 0 {
+		conversation = ids[0]
+	}
+	endedConversation := ""
+
 	message := "Conformance job complete " + nonce
 	start := time.Now()
 	if err := sess.StopBroadcast(message, "success"); err != nil {
@@ -795,11 +830,16 @@ func scenarioC10(t *testing.T, agent string) {
 			}
 			if msgOK && e.Decoded["conclusion"] == "success" && e.Decoded["jobId"] == sess.JobID {
 				elapsed = time.Since(start)
+				endedConversation, _ = e.Decoded["claudeSessionId"].(string)
 				return true
 			}
 		}
 		return false
 	})
+
+	if endedConversation != conversation {
+		t.Fatalf("session-event end named conversation %q; the session file has %q", endedConversation, conversation)
+	}
 
 	// The end must wait out the flush grace, not tear down instantly.
 	if elapsed < 9*time.Second {

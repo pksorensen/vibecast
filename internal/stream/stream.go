@@ -591,22 +591,37 @@ func seedAgentConfig(sessionName string) {
 
 // SpawnPane creates a new tmux window, starts ttyd, launches Claude, and begins broadcast relay.
 func SpawnPane(sessionName, sessionID, paneId, name string, status *types.SharedStatus, claudeResumeID string) (*types.PaneInfo, error) {
-	claudeSessionID := util.GenerateUUIDv4()
-	if claudeResumeID != "" {
-		claudeSessionID = claudeResumeID
-	}
-
-	ad, err := agent.Selected()
+	claudeSessionID, err := newAgentSessionID(claudeResumeID)
 	if err != nil {
 		return nil, err
 	}
+	return spawnPane(sessionName, sessionID, paneId, name, status, claudeSessionID, claudeResumeID)
+}
 
-	// Discover-identity agents (e.g. codex) generate their own session id at first turn and
-	// surface it via the SessionStart hook; a pre-assigned id would be bogus (the agent never
-	// uses it). For a fresh launch, record an EMPTY placeholder so the hook's write-back
-	// (session.RecordDiscoveredSessionID) fills in the real id. A resume keeps the known id.
-	if claudeResumeID == "" && ad.DiscoversOwnSessionID() {
-		claudeSessionID = ""
+// newAgentSessionID picks the agent's session id for a launch. A resume keeps the known id.
+//
+// Discover-identity agents (e.g. codex) generate their own session id at first turn and
+// surface it via the SessionStart hook; a pre-assigned id would be bogus (the agent never
+// uses it). For a fresh launch it is EMPTY, so the hook's write-back
+// (session.RecordDiscoveredSessionID) fills in the real id.
+func newAgentSessionID(claudeResumeID string) (string, error) {
+	if claudeResumeID != "" {
+		return claudeResumeID, nil
+	}
+	ad, err := agent.Selected()
+	if err != nil {
+		return "", err
+	}
+	if ad.DiscoversOwnSessionID() {
+		return "", nil
+	}
+	return util.GenerateUUIDv4(), nil
+}
+
+func spawnPane(sessionName, sessionID, paneId, name string, status *types.SharedStatus, claudeSessionID, claudeResumeID string) (*types.PaneInfo, error) {
+	ad, err := agent.Selected()
+	if err != nil {
+		return nil, err
 	}
 	logDebug("[pane:%s] session ID: %q (resume=%v, discover=%v)\n", paneId, claudeSessionID, claudeResumeID != "", ad.DiscoversOwnSessionID())
 
@@ -1016,14 +1031,10 @@ func StartStream(promptSharing, shareProjectInfo bool, projectName string, resum
 		status.PinCode = pinCode
 		status.Mu.Unlock()
 
-		mainPane, err := SpawnPane(sessionName, sessionID, "main", "Main", status, claudeResumeID)
+		claudeSessionID, err := newAgentSessionID(claudeResumeID)
 		if err != nil {
-			return streamError(span, fmt.Errorf("failed to spawn main pane: %w", err))
+			return streamError(span, err)
 		}
-		claudeSessionID := mainPane.ClaudeSessionID
-
-		// Switch to info window so broadcaster sees PIN/join code first
-		exec.Command("tmux", "select-window", "-t", sessionName+":info").Run()
 
 		cwd, _ := os.Getwd()
 		if gitRoot, err := exec.Command("git", "rev-parse", "--show-toplevel").Output(); err == nil {
@@ -1042,10 +1053,23 @@ func StartStream(promptSharing, shareProjectInfo bool, projectName string, resum
 			PID:             os.Getpid(),
 			ClaudeSessionID: claudeSessionID,
 			Panes: []types.SessionFilePaneEntry{
-				{PaneID: mainPane.PaneId, ClaudeSessionID: claudeSessionID},
+				{PaneID: "main", ClaudeSessionID: claudeSessionID},
 			},
 		}
-		session.WriteSessionFile(sf)
+		// Before the agent starts: its SessionStart hook finds the stream through this file, and
+		// gives up without it. Never written again here, since the hook may have added the id.
+		if err := session.WriteSessionFile(sf); err != nil {
+			logDebug("[stream] could not write the session file: %v\n", err)
+		}
+
+		mainPane, err := spawnPane(sessionName, sessionID, "main", "Main", status, claudeSessionID, claudeResumeID)
+		if err != nil {
+			session.DeleteSessionFile(sessionID)
+			return streamError(span, fmt.Errorf("failed to spawn main pane: %w", err))
+		}
+
+		// Switch to info window so broadcaster sees PIN/join code first
+		exec.Command("tmux", "select-window", "-t", sessionName+":info").Run()
 
 		metaCh := mainPane.MetaCh
 
@@ -1218,6 +1242,11 @@ func ResumeStream(sessionID string, status *types.SharedStatus) tea.Cmd {
 			paneEntries = []types.SessionFilePaneEntry{{PaneID: "main"}}
 		}
 
+		// Before any agent starts, for the same reason as in StartStream.
+		sf.PID = os.Getpid()
+		sf.ServerHost = serverHost
+		session.WriteSessionFile(*sf)
+
 		var mainPane *types.PaneInfo
 
 		if tmuxAlive {
@@ -1351,10 +1380,6 @@ func ResumeStream(sessionID string, status *types.SharedStatus) tea.Cmd {
 			return streamError(span, fmt.Errorf("no valid panes found for session %s", sessionID))
 		}
 
-		sf.PID = os.Getpid()
-		sf.ServerHost = serverHost
-		session.WriteSessionFile(*sf)
-
 		if sf.Project != "" || sf.Workspace != "" {
 			go func() {
 				time.Sleep(2 * time.Second)
@@ -1438,6 +1463,11 @@ func StopStream(pid int, sessionName, sessionID string, promptSharing bool, pane
 			eventData := map[string]interface{}{
 				"sessionId": sessionID,
 				"event":     "end",
+			}
+			// The next job needs this to go on with the conversation. The SessionStart hook
+			// reports it too, but it runs before the broadcast is connected and can be refused.
+			if own, err := session.ReadSessionFile(filepath.Join(session.SessionsDir(), sessionID+".json")); err == nil && own.ClaudeSessionID != "" {
+				eventData["claudeSessionId"] = own.ClaudeSessionID
 			}
 			// Include message and conclusion if provided
 			if len(stopMessage) > 0 && stopMessage[0] != "" {
