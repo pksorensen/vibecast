@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.44](https://github.com/pksorensen/vibecast/compare/v0.1.43...v0.1.44) (2026-12-28)
+
+
+### Bug Fixes
+
+* **stream:** the next job can always go on with the conversation ([288f0d9](https://github.com/pksorensen/vibecast/commit/288f0d94cc3aed65de873862fdf96a2c1aeaf23e))
+
 ## [0.1.43](https://github.com/pksorensen/vibecast/compare/v0.1.42...v0.1.43) (2026-12-28)
 
 
