@@ -30,8 +30,9 @@ func (claudeAdapter) BuildCommand(binPath string, spec LaunchSpec) (string, erro
 	cmd += claudeEffortFlag(spec.Effort)
 	cmd += claudeDevChannelFlag()
 	cmd += claudeAppendSystemPromptFlag(spec.SystemPromptFile, spec.SystemPromptInline)
-	cmd += claudeInitialPromptArg(spec.InitialPromptFile)
+	// The prompt goes last: it follows "--", and nothing after that is read as a flag.
 	cmd += claudeSessionIDFlag(spec.AgentSessionID)
+	cmd += claudeInitialPromptArg(spec.InitialPromptFile)
 	return cmd, nil
 }
 
@@ -42,6 +43,12 @@ func (claudeAdapter) BuildResumeCommand(binPath string, spec LaunchSpec, agentSe
 	channelFlag := claudeDevChannelFlag()
 	promptFlag := claudeAppendSystemPromptFlag(spec.SystemPromptFile, spec.SystemPromptInline)
 	initialPrompt := claudeInitialPromptArg(spec.InitialPromptFile)
+	if spec.JobMode {
+		if agentSessionID != "" && !util.IsUUIDv4(agentSessionID) {
+			return "", unusableResumeID(KindClaude, agentSessionID)
+		}
+		binPath = claudeResumeWholeSession + binPath
+	}
 	if agentSessionID != "" && util.IsUUIDv4(agentSessionID) {
 		return binPath + " --dangerously-skip-permissions" + pluginFlags + modelFlag + effortFlag + channelFlag + promptFlag + " --resume " + agentSessionID + initialPrompt, nil
 	}
@@ -50,6 +57,11 @@ func (claudeAdapter) BuildResumeCommand(binPath string, spec LaunchSpec, agentSe
 	}
 	return binPath + " --dangerously-skip-permissions" + pluginFlags + modelFlag + effortFlag + channelFlag + promptFlag + " --continue" + initialPrompt, nil
 }
+
+// claudeResumeWholeSession keeps claude from asking whether a large or old session should be
+// resumed from a summary. Nobody is there to answer in a job, and a summary is not the same
+// conversation.
+const claudeResumeWholeSession = "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=1000000000 "
 
 func claudePluginFlags(dirs []string) string {
 	flags := ""
@@ -90,7 +102,8 @@ func claudeInitialPromptArg(file string) string {
 	}
 	escapedPath := strings.ReplaceAll(file, "'", "'\"'\"'")
 	// "$(cat 'path')" expands to the file content as a single argument, preserving newlines.
-	return " \"$(cat '" + escapedPath + "')\""
+	// "--" because a prompt may itself begin with a dash.
+	return " -- \"$(cat '" + escapedPath + "')\""
 }
 
 // claudeSessionIDFlag returns " --session-id <id>" only when id is a valid UUIDv4. Claude

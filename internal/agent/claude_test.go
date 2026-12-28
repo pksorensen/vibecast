@@ -120,7 +120,7 @@ func TestClaudeInitialPromptArg(t *testing.T) {
 	missing := filepath.Join(dir, "nope.txt")
 
 	got, _ := ad.BuildCommand("claude", LaunchSpec{InitialPromptFile: present})
-	want := "claude --dangerously-skip-permissions \"$(cat '" + present + "')\""
+	want := "claude --dangerously-skip-permissions -- \"$(cat '" + present + "')\""
 	if got != want {
 		t.Errorf("present prompt file\n got: %q\nwant: %q", got, want)
 	}

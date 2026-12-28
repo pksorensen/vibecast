@@ -118,6 +118,21 @@ func TranscriptCursorDir(streamID string) string {
 	return transcriptCursorDir(streamID)
 }
 
+// skipEarlierTranscript starts the cursor at the end of a resumed transcript. The file holds the
+// whole conversation, and a new job has no cursor yet, so its earlier answers would be posted again.
+func skipEarlierTranscript(streamID, transcriptPath string) {
+	cursorPath := transcriptCursorPath(streamID, transcriptPath)
+	if _, err := os.Stat(cursorPath); err == nil {
+		return
+	}
+	info, err := os.Stat(transcriptPath)
+	if err != nil {
+		return
+	}
+	os.MkdirAll(filepath.Dir(cursorPath), 0755)
+	os.WriteFile(cursorPath, []byte(fmt.Sprintf("%d", info.Size())), 0644)
+}
+
 func transcriptCursorPath(streamID, transcriptPath string) string {
 	h := sha256.Sum256([]byte(transcriptPath))
 	prefix := fmt.Sprintf("%x", h[:8])
@@ -212,8 +227,9 @@ func readTranscriptIncrement(streamID, transcriptPath string) []map[string]inter
 	}
 
 	var lines []map[string]interface{}
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 256*1024), 256*1024)
+	// Not a bufio.Scanner: a tool result can make one line longer than any fixed limit, and the
+	// scanner then stops at that line for the rest of the session.
+	reader := bufio.NewReaderSize(f, 256*1024)
 
 	newOffset := offset
 	meaningfulTypes := map[string]bool{
@@ -221,9 +237,12 @@ func readTranscriptIncrement(streamID, transcriptPath string) []map[string]inter
 		"tool_result": true, "thinking": true, "result": true,
 	}
 
-	for scanner.Scan() {
-		lineBytes := scanner.Bytes()
-		newOffset += int64(len(lineBytes)) + 1
+	for {
+		lineBytes, readErr := reader.ReadBytes('\n')
+		if readErr != nil && !json.Valid(lineBytes) {
+			break // the end, or a line still being written: the next hook reads it
+		}
+		newOffset += int64(len(lineBytes))
 
 		var entry map[string]interface{}
 		if err := json.Unmarshal(lineBytes, &entry); err != nil {
@@ -532,6 +551,9 @@ func handleHookSession() {
 		p["sessionSummary"] = summary
 	}
 
+	if hookInput.Source == "resume" {
+		skipEarlierTranscript(sf.SessionID, transcriptPath)
+	}
 	if tl := readIncrementWithText(sf, transcriptPath); len(tl) > 0 {
 		p["transcriptLines"] = tl
 	}
@@ -1172,6 +1194,39 @@ func postBackgroundWait(sf *types.SessionFile, tasks []backgroundTask, crons []m
 	return true
 }
 
+// endWithTurn ends the job with the agent's answer as its message. Commits stay in the
+// workspace, which the next turn gets back; only their names are reported.
+func endWithTurn(cwd, answer string) {
+	payload, _ := json.Marshal(turnEndPayload(cwd, answer))
+	// A second stop while the first is in flight is a no-op in the control server.
+	if _, err := control.ControlHTTPRequestWithBody(control.ControlSocketPath(), "POST", "/stop-broadcast", payload); err != nil {
+		util.DebugLog("[turn-end] stop request failed: %v — the runner will end the job when it has been idle", err)
+	}
+}
+
+// finalAnswer is the agent's closing message. The transcript text also holds what it said
+// between its tool calls, which the terminal already shows.
+func finalAnswer(stopPayload []byte, transcriptText string) string {
+	var in struct {
+		LastAssistantMessage string `json:"last_assistant_message"`
+	}
+	if json.Unmarshal(stopPayload, &in) == nil && strings.TrimSpace(in.LastAssistantMessage) != "" {
+		return in.LastAssistantMessage
+	}
+	return transcriptText
+}
+
+func turnEndPayload(cwd, answer string) map[string]string {
+	p := map[string]string{"conclusion": "success", "message": answer}
+	if out, err := exec.Command("git", "-C", cwd, "log", "-1", "--format=%H").Output(); err == nil {
+		p["gitCommit"] = strings.TrimSpace(string(out))
+	}
+	if out, err := exec.Command("git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD").Output(); err == nil {
+		p["gitBranch"] = strings.TrimSpace(string(out))
+	}
+	return p
+}
+
 func handleHookStop() {
 	stdinData, sf, cwd, transcriptPath, _ := hookReadStdinAndFindSession()
 
@@ -1274,6 +1329,13 @@ func handleHookStop() {
 			fmt.Fprint(os.Stderr, reason)
 			os.Exit(2)
 		}
+	}
+
+	// One turn is the whole job: the answer is the result, and the next message starts a new
+	// job that resumes this conversation. The agent is never told about stop_broadcast here.
+	if util.EndsWithTurn() {
+		endWithTurn(cwd, finalAnswer(stdinData, text))
+		os.Exit(0)
 	}
 
 	// Job mode: enforce that stop_broadcast was called before allowing Claude to exit.

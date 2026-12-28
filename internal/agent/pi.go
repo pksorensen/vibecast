@@ -51,14 +51,14 @@ func (piAdapter) Prepare(PrepareInput) (map[string]string, error) { return nil, 
 func (piAdapter) BuildCommand(binPath string, spec LaunchSpec) (string, error) {
 	cmd := binPath
 	cmd += piModelFlag(spec.Model, spec.ModelTier)
-	cmd += piAppendSystemPromptFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode)
+	cmd += piAppendSystemPromptFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode && !spec.EndWithTurn)
 	cmd += piInitialPromptArg(spec.InitialPromptFile)
 	return cmd, nil
 }
 
 func (piAdapter) BuildResumeCommand(binPath string, spec LaunchSpec, agentSessionID string) (string, error) {
 	modelFlag := piModelFlag(spec.Model, spec.ModelTier)
-	promptFlag := piAppendSystemPromptFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode)
+	promptFlag := piAppendSystemPromptFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode && !spec.EndWithTurn)
 	initialPrompt := piInitialPromptArg(spec.InitialPromptFile)
 	if agentSessionID != "" && util.IsUUID(agentSessionID) {
 		return binPath + modelFlag + promptFlag + " --session " + agentSessionID + initialPrompt, nil

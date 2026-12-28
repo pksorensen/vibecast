@@ -130,14 +130,19 @@ func (codexAdapter) DiscoversOwnSessionID() bool { return true }
 
 func (codexAdapter) BuildCommand(binPath string, spec LaunchSpec) (string, error) {
 	cmd := binPath + codexHookTrustFlag + codexMCPToolExposureFlags + codexPluginDisableFlag + codexSandboxFlag
-	cmd += codexModelFlag(spec.Model, spec.ModelTier)
-	cmd += codexDeveloperInstructionsFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode)
+	cmd += codexModelFlag(spec.Model, spec.ModelTier) + codexEffortFlag(spec.Effort)
+	cmd += codexDeveloperInstructionsFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode && !spec.EndWithTurn)
 	cmd += codexInitialPromptArg(spec.InitialPromptFile)
 	return cmd, nil
 }
 
 func (codexAdapter) BuildResumeCommand(binPath string, spec LaunchSpec, agentSessionID string) (string, error) {
-	devInstr := codexDeveloperInstructionsFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode)
+	if spec.JobMode && agentSessionID != "" && !util.IsUUID(agentSessionID) {
+		return "", unusableResumeID(KindCodex, agentSessionID)
+	}
+	// Without its flags a resumed conversation would go on with codex's default model.
+	devInstr := codexModelFlag(spec.Model, spec.ModelTier) + codexEffortFlag(spec.Effort) +
+		codexDeveloperInstructionsFlag(spec.SystemPromptFile, spec.SystemPromptInline, spec.JobMode && !spec.EndWithTurn)
 	initialPrompt := codexInitialPromptArg(spec.InitialPromptFile)
 	if agentSessionID != "" && util.IsUUID(agentSessionID) {
 		return binPath + " resume" + codexHookTrustFlag + codexMCPToolExposureFlags + codexPluginDisableFlag + codexSandboxFlag + devInstr + " " + agentSessionID + initialPrompt, nil
@@ -190,7 +195,17 @@ func (codexAdapter) Prepare(in PrepareInput) (map[string]string, error) {
 		return map[string]string{"CODEX_HOME": realDir}, nil
 	}
 
+	// Codex keeps its conversations inside its home, so a home under the per-job BaseDir loses
+	// them when the job ends. Config, login and hooks are still written anew for every job.
 	cfgDir := filepath.Join(in.BaseDir, "codex-home")
+	if in.StateDir != "" {
+		kept := filepath.Join(in.StateDir, "codex-home")
+		if err := os.MkdirAll(kept, 0o700); err != nil {
+			logDebug("[codex] state dir %s unusable, this conversation will not outlive the job: %v\n", kept, err)
+		} else {
+			cfgDir = kept
+		}
+	}
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -201,6 +216,9 @@ func (codexAdapter) Prepare(in PrepareInput) (map[string]string, error) {
 		if err := os.WriteFile(filepath.Join(cfgDir, "auth.json"), auth, 0o600); err != nil {
 			return nil, err
 		}
+	} else if err := os.Remove(filepath.Join(cfgDir, "auth.json")); err != nil && !os.IsNotExist(err) {
+		// A kept home must not go on using a login the operator has since removed.
+		return nil, err
 	}
 
 	// config.toml verbatim (inherits model_providers + onboarding), then a trust entry for the
@@ -266,6 +284,7 @@ func (codexAdapter) Prepare(in PrepareInput) (map[string]string, error) {
 // specific model wins, and an otherwise-unmapped tier is passed through as the model name
 // for codex to validate. Empty → no flag (codex default).
 func codexModelFlag(model, tier string) string {
+	model, tier = dropClaudeModel(model), dropClaudeModel(tier)
 	if m := strings.TrimSpace(model); m != "" {
 		return " -m '" + strings.ReplaceAll(m, "'", "'\"'\"'") + "'"
 	}
@@ -273,6 +292,32 @@ func codexModelFlag(model, tier string) string {
 		return " -m '" + strings.ReplaceAll(t, "'", "'\"'\"'") + "'"
 	}
 	return ""
+}
+
+// dropClaudeModel empties a claude model name. A line or project default is written for claude,
+// and codex would stop at launch on a model its provider does not have.
+func dropClaudeModel(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if claudeValidModelTiers[n] || n == "fable" || strings.HasPrefix(n, "claude-") {
+		logDebug("[codex-cmd] dropping model %q: it is a claude model\n", name)
+		return ""
+	}
+	return name
+}
+
+var codexEfforts = map[string]bool{"none": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true}
+
+// codexEffortFlag maps the effort to codex's config key. A level codex does not know is dropped.
+func codexEffortFlag(effort string) string {
+	e := strings.ToLower(strings.TrimSpace(effort))
+	if e == "" {
+		return ""
+	}
+	if !codexEfforts[e] {
+		logDebug("[codex-cmd] dropping effort %q: codex does not have it\n", effort)
+		return ""
+	}
+	return " -c model_reasoning_effort=" + e
 }
 
 // codexDeveloperInstructionsFlag maps the station's appended system prompt to codex's
@@ -334,7 +379,8 @@ func codexInitialPromptArg(file string) string {
 		return ""
 	}
 	escapedPath := strings.ReplaceAll(file, "'", "'\"'\"'")
-	return " \"$(cat '" + escapedPath + "')\""
+	// "--" because a prompt may itself begin with a dash.
+	return " -- \"$(cat '" + escapedPath + "')\""
 }
 
 // codexHookEntry builds one hooks.json matcher block wiring a codex lifecycle event to

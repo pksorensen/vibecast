@@ -93,6 +93,7 @@ func specFromEnv() agent.LaunchSpec {
 		InitialPromptFile:  os.Getenv("VIBECAST_INITIAL_PROMPT_FILE"),
 		PluginDirs:         plugins,
 		JobMode:            os.Getenv("AGENTICS_JOB_MODE") == "1",
+		EndWithTurn:        util.EndsWithTurn(),
 	}
 }
 
@@ -577,6 +578,7 @@ func seedAgentConfig(sessionName string) {
 		Workspace:    resolveWorkDir(),
 		VibecastBin:  vibecastPath,
 		VibecastHome: os.Getenv("VIBECAST_HOME"),
+		StateDir:     os.Getenv("VIBECAST_AGENT_STATE_DIR"),
 	})
 	if perr != nil {
 		logDebug("[stream] %s Prepare: %v\n", ad.Kind(), perr)
@@ -875,6 +877,7 @@ func StartStream(promptSharing, shareProjectInfo bool, projectName string, resum
 			"AGENTICS_OWNER",
 			"AGENTICS_PROJECT_NAME",
 			"AGENTICS_JOB_MODE",
+			"AGENTICS_END_WITH_TURN",
 			"AGENTICS_AUTO_GIT",
 			"AGENTICS_COMMIT_MESSAGE_HINT",
 			"AGENTICS_PROXY_URL",
@@ -1413,8 +1416,14 @@ func StopStream(pid int, sessionName, sessionID string, promptSharing bool, pane
 
 		// Grace period: wait for final hooks (tool_use_end, assistant_response)
 		// to flush their metadata before we disconnect
-		fmt.Fprintf(os.Stderr, "[stop] Graceful shutdown: waiting 10s for final metadata flush...\n")
-		time.Sleep(10 * time.Second)
+		grace := 10 * time.Second
+		if util.EndsWithTurn() {
+			// The stop hook asked for this after it had posted the answer, and someone may
+			// be waiting to write the next message.
+			grace = 2 * time.Second
+		}
+		fmt.Fprintf(os.Stderr, "[stop] Graceful shutdown: waiting %s for final metadata flush...\n", grace)
+		time.Sleep(grace)
 
 		{
 			sf := session.FindActiveSession()

@@ -39,6 +39,7 @@ type LaunchSpec struct {
 	SystemPromptInline string   // VIBECAST_APPEND_SYSTEM_PROMPT
 	InitialPromptFile  string   // VIBECAST_INITIAL_PROMPT_FILE
 	PluginDirs         []string // claude --plugin-dir list (telemetry plugin dir + VIBECAST_EXTRA_PLUGINS)
+	EndWithTurn        bool     // AGENTICS_END_WITH_TURN=1 — the job is one turn; the stop hook ends it, so the agent is not told to
 	JobMode            bool     // AGENTICS_JOB_MODE=1 — unattended job; the completion signal (stop_broadcast) is the contract
 }
 
@@ -50,6 +51,10 @@ type PrepareInput struct {
 	Workspace    string // the work dir to pre-trust (so no folder-trust dialog blocks)
 	VibecastBin  string // absolute vibecast binary path (baked into hooks + the MCP command)
 	VibecastHome string // VIBECAST_HOME — forwarded into codex's sanitized MCP subprocess env
+	// StateDir outlives the job (VIBECAST_AGENT_STATE_DIR, one per task). An agent whose
+	// conversation lives in its config home keeps the home here, so the next job on the same
+	// task can resume it. Empty = the home lives and dies with BaseDir.
+	StateDir string
 }
 
 // Adapter is the pluggable coding-agent seam.
@@ -102,4 +107,11 @@ func For(kind Kind) (Adapter, error) {
 // Selected resolves the adapter from VIBECAST_AGENT (default claude).
 func Selected() (Adapter, error) {
 	return For(Kind(strings.TrimSpace(os.Getenv("VIBECAST_AGENT"))))
+}
+
+// unusableResumeID stops a job that was told to continue a conversation it cannot name. Falling
+// back to "the latest one" would continue somebody else's: the agent's home is shared by all the
+// jobs of a project.
+func unusableResumeID(kind Kind, id string) error {
+	return fmt.Errorf("cannot resume %s session %q: not a session id", kind, id)
 }

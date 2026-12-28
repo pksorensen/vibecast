@@ -179,14 +179,14 @@ func TestCodexInitialPromptArg(t *testing.T) {
 	missing := filepath.Join(dir, "nope.txt")
 
 	got, _ := ad.BuildCommand("codex", LaunchSpec{InitialPromptFile: present})
-	want := cxLaunch + " \"$(cat '" + present + "')\""
+	want := cxLaunch + " -- \"$(cat '" + present + "')\""
 	if got != want {
 		t.Errorf("present prompt file\n got: %q\nwant: %q", got, want)
 	}
 
 	// prompt + model preserves flag-before-positional ordering
 	got, _ = ad.BuildCommand("codex", LaunchSpec{Model: "gpt-5.5", InitialPromptFile: present})
-	want = cxLaunch + " -m 'gpt-5.5' \"$(cat '" + present + "')\""
+	want = cxLaunch + " -m 'gpt-5.5' -- \"$(cat '" + present + "')\""
 	if got != want {
 		t.Errorf("model + prompt\n got: %q\nwant: %q", got, want)
 	}
@@ -229,7 +229,7 @@ func TestCodexBuildResumeCommandGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = ad.BuildResumeCommand("codex", LaunchSpec{InitialPromptFile: nudge}, codexUUIDv7)
-	want = cxResume + " " + codexUUIDv7 + " \"$(cat '" + nudge + "')\""
+	want = cxResume + " " + codexUUIDv7 + " -- \"$(cat '" + nudge + "')\""
 	if got != want {
 		t.Errorf("resume with nudge\n got: %q\nwant: %q", got, want)
 	}
