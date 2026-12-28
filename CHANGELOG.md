@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.43](https://github.com/pksorensen/vibecast/compare/v0.1.42...v0.1.43) (2026-12-28)
+
+
+### Features
+
+* **agents:** a job can end with the agent's turn, and continue in the same conversation ([4bfefb4](https://github.com/pksorensen/vibecast/commit/4bfefb4e4c0959cd77d457f61740957600e03a25))
+
 ## [0.1.42](https://github.com/pksorensen/vibecast/compare/v0.1.41...v0.1.42) (2026-12-27)
 
 
