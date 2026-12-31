@@ -97,6 +97,8 @@ type fakeHook struct {
 	Command    string          `json:"command"`
 	Questions  json.RawMessage `json:"questions"`
 	Background int             `json:"background"`
+	Failed     bool            `json:"failed"`
+	Helper     string          `json:"helper"` // a subagent did this
 }
 
 func (fakeThread) HookRequest(raw []byte) *Request {
@@ -105,23 +107,29 @@ func (fakeThread) HookRequest(raw []byte) *Request {
 		return nil
 	}
 	if h.Questions != nil {
-		return &Request{Kind: "question", Title: h.Text, Detail: h.Text, Options: h.Questions}
+		return &Request{Kind: "question", Title: h.Text, Detail: h.Text, Options: h.Questions, ToolID: h.Call, Agent: h.Helper}
 	}
-	return &Request{Kind: "permission", Title: h.Tool, Detail: h.Command}
+	input, _ := json.Marshal(map[string]string{"command": h.Command})
+	return &Request{Kind: "permission", Title: h.Tool, Detail: h.Command, Input: input, ToolID: h.Call, Agent: h.Helper}
 }
 
 func (fakeThread) HookAnswer(_ []byte, a Answer) ([]byte, error) { return json.Marshal(a) }
 
 type fakeDialect struct{}
 
-func (fakeDialect) hook(raw []byte) ([]Event, string, string) {
+func (fakeDialect) hook(raw []byte) (events []Event, transcript string, final string) {
 	var h fakeHook
 	if json.Unmarshal(raw, &h) != nil {
 		return nil, "", ""
 	}
+	defer func() {
+		for i := range events {
+			events[i].Agent = h.Helper
+		}
+	}()
 	turn := Event{Type: EventTurn, TurnID: h.Turn}
 	ended := Event{Type: EventTurnEnded, TurnID: h.Turn, Text: h.Text}
-	tool := &Tool{ID: h.Call, Class: "shell", Name: h.Tool, Summary: h.Command, OK: true}
+	tool := &Tool{ID: h.Call, Class: "shell", Name: h.Tool, Summary: h.Command, OK: !h.Failed}
 	switch h.What {
 	case "hello":
 		return []Event{{Type: EventSession, Session: h.Session, Reason: h.Text}}, h.Talk, ""
@@ -153,26 +161,31 @@ func (fakeDialect) hook(raw []byte) ([]Event, string, string) {
 
 func (fakeDialect) row(line []byte) row {
 	var r struct {
-		At              time.Time
-		Who, Text, Turn string
+		At                              time.Time
+		Who, Text, Turn, ID, Call, Tool string
+		OK                              bool
 	}
 	if json.Unmarshal(line, &r) != nil {
 		return row{}
 	}
 	switch r.Who {
 	case "person":
-		out := row{time: r.At, turn: r.Turn, origin: "terminal", keys: FindKeys(r.Text)}
+		out := row{time: r.At, turn: r.Turn, origin: "terminal", keys: FindKeys(r.Text), id: r.ID, prompt: r.Text}
 		if len(out.keys) > 0 {
 			out.origin = "message"
 		}
 		return out
 	case "agent":
-		return row{time: r.At, text: r.Text}
+		return row{time: r.At, text: r.Text, id: r.ID}
+	case "tool":
+		return row{time: r.At, began: []Tool{{ID: r.Call, Class: "shell", Name: r.Tool, Summary: r.Text}}}
+	case "tool-done":
+		return row{time: r.At, ended: []Tool{{ID: r.Call, OK: r.OK}}}
 	}
 	return row{} // "queue" is not the conversation
 }
 
-var fakeBox = regexp.MustCompile(`(?s)\n=== type ===\n(.*?)\n=== end ===`)
+var fakeBox = regexp.MustCompile(`(?s)(?:^|\n)=== type ===\n(.*?)\n=== end ===`)
 
 func (fakeDialect) screen(capture string) screen {
 	plain := ansiCode.ReplaceAllString(capture, "")

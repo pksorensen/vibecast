@@ -172,7 +172,7 @@ func (claudeThread) HookRequest(raw []byte) *Request {
 	}
 	switch {
 	case h.Event == "PermissionRequest" && h.ToolName != claudeQuestionTool:
-		return &Request{Kind: "permission", Title: h.ToolName, Detail: claudeToolSummary(h.ToolInput)}
+		return &Request{Kind: "permission", Title: h.ToolName, Detail: claudeToolSummary(h.ToolInput), Input: h.ToolInput, ToolID: h.ToolUseID, Agent: h.AgentID}
 	case h.Event == "PreToolUse" && h.ToolName == claudeQuestionTool:
 		var in struct {
 			Questions json.RawMessage `json:"questions"`
@@ -185,7 +185,7 @@ func (claudeThread) HookRequest(raw []byte) *Request {
 		for _, q := range qs {
 			texts = append(texts, q.Question)
 		}
-		return &Request{Kind: "question", Title: clip(texts[0], 200), Detail: strings.Join(texts, "\n"), Options: in.Questions}
+		return &Request{Kind: "question", Title: clip(texts[0], 200), Detail: strings.Join(texts, "\n"), Options: in.Questions, ToolID: h.ToolUseID, Agent: h.AgentID}
 	}
 	return nil
 }
@@ -209,6 +209,10 @@ func (claudeThread) HookAnswer(raw []byte, a Answer) ([]byte, error) {
 		}
 		out["decision"] = d
 	case "PreToolUse":
+		if a.Decision == AskInText {
+			out["permissionDecision"], out["permissionDecisionReason"] = "deny", a.Reason
+			break
+		}
 		if a.Decision == "deny" {
 			out["permissionDecision"] = "deny"
 			out["permissionDecisionReason"] = strings.TrimSpace("The person did not want to answer. " + a.Reason)
@@ -228,11 +232,16 @@ func (claudeThread) HookAnswer(raw []byte, a Answer) ([]byte, error) {
 
 type claudeDialect struct{}
 
-func (claudeDialect) hook(raw []byte) ([]Event, string, string) {
+func (claudeDialect) hook(raw []byte) (events []Event, transcript string, final string) {
 	var h claudeHook
 	if json.Unmarshal(raw, &h) != nil {
 		return nil, "", ""
 	}
+	defer func() {
+		for i := range events {
+			events[i].Agent = h.AgentID
+		}
+	}()
 	turn := Event{Type: EventTurn, TurnID: h.PromptID}
 	tool := &Tool{ID: h.ToolUseID, Class: claudeToolClass(h.ToolName), Name: h.ToolName, Summary: claudeToolSummary(h.ToolInput)}
 	switch h.Event {
@@ -316,6 +325,7 @@ func claudeToolSummary(input json.RawMessage) string {
 func (claudeDialect) row(line []byte) row {
 	var r struct {
 		Type      string    `json:"type"`
+		UUID      string    `json:"uuid"`
 		Timestamp time.Time `json:"timestamp"`
 		Sidechain bool      `json:"isSidechain"`
 		Meta      bool      `json:"isMeta"`
@@ -332,6 +342,10 @@ func (claudeDialect) row(line []byte) row {
 		Attachment struct {
 			Type   string          `json:"type"`
 			Prompt json.RawMessage `json:"prompt"`
+			Mode   string          `json:"commandMode"`
+			Origin struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
 		} `json:"attachment"`
 	}
 	if json.Unmarshal(line, &r) != nil || r.Sidechain || r.Summary {
@@ -339,9 +353,14 @@ func (claudeDialect) row(line []byte) row {
 	}
 	switch r.Type {
 	case "user":
-		out := row{time: r.Timestamp, turn: r.PromptID, origin: "schedule"}
+		out := row{time: r.Timestamp, turn: r.PromptID, origin: "schedule", id: r.UUID, ended: claudeToolResults(r.Message.Content)}
 		if !r.Meta {
-			out.keys = FindKeys(claudeText(r.Message.Content))
+			text := claudeText(r.Message.Content)
+			out.keys = FindKeys(text)
+			// Rows without an origin come from the program, a hook or another session, whatever they say.
+			if len(out.keys) > 0 || r.Origin.Kind == "human" {
+				out.prompt = claudePrompt(text)
+			}
 		}
 		if len(out.keys) > 0 {
 			out.origin = "message"
@@ -355,15 +374,67 @@ func (claudeDialect) row(line []byte) row {
 		if r.Message.Model == "<synthetic>" && !r.APIError {
 			return row{} // filled in by the program, for instance after a broken turn
 		}
-		return row{time: r.Timestamp, text: strings.TrimSpace(claudeText(r.Message.Content))}
+		return row{time: r.Timestamp, text: strings.TrimSpace(claudeText(r.Message.Content)), id: r.UUID, began: claudeToolUses(r.Message.Content)}
 	case "attachment":
 		// A message sent during a turn. The "queue-operation" row before it only says that the
 		// program has the message; a resumed session does not know it.
 		if r.Attachment.Type == "queued_command" {
-			return row{keys: FindKeys(claudeText(r.Attachment.Prompt))}
+			text := claudeText(r.Attachment.Prompt)
+			out := row{keys: FindKeys(text), id: r.UUID}
+			if r.Attachment.Mode == "prompt" && (len(out.keys) > 0 || r.Attachment.Origin.Kind == "human") {
+				out.prompt = claudePrompt(text)
+			}
+			return out
 		}
 	}
 	return row{}
+}
+
+// Tags the program puts around a paste.
+var claudePasteTag = regexp.MustCompile(`(?m)^</?pasted_content[^>\n]*>\n?`)
+
+// claudePrompt returns what a person said, without what the program wrote around it.
+func claudePrompt(text string) string {
+	text = claudePasteTag.ReplaceAllString(text, "")
+	for _, own := range []string{"<command-", "<local-command", "[Request interrupted"} {
+		if strings.HasPrefix(strings.TrimSpace(text), own) {
+			return ""
+		}
+	}
+	return text
+}
+
+type claudeBlock struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+}
+
+func claudeToolUses(content json.RawMessage) []Tool {
+	var blocks []claudeBlock
+	_ = json.Unmarshal(content, &blocks)
+	var out []Tool
+	for _, b := range blocks {
+		if b.Type == "tool_use" {
+			out = append(out, Tool{ID: b.ID, Class: claudeToolClass(b.Name), Name: b.Name, Summary: claudeToolSummary(b.Input)})
+		}
+	}
+	return out
+}
+
+func claudeToolResults(content json.RawMessage) []Tool {
+	var blocks []claudeBlock
+	_ = json.Unmarshal(content, &blocks)
+	var out []Tool
+	for _, b := range blocks {
+		if b.Type == "tool_result" {
+			out = append(out, Tool{ID: b.ToolUseID, OK: !b.IsError})
+		}
+	}
+	return out
 }
 
 // claudeText joins the text blocks of a message. Tool results are not text blocks.

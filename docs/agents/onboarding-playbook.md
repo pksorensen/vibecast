@@ -77,6 +77,9 @@ On a branch `feat/multi-agent-<agent>` off `feat/multi-agent`:
    the capability (with a findings note).
 3. Generate `docs/agents/status-<agent>.md` (the matrix report) and update the
    [feature matrix](feature-matrix.md) column with final, verified values.
+4. ACP: give the agent a `ThreadAdapter` and pass the two runs of the official kit described in
+   [acp.md](../acp.md#tests). Then try it with the real agent: allow, reject, cancel in the
+   middle of a dialog, a turn typed in the terminal, and a client that disappears and resumes.
 
 ## Phase P — Platform plumbing (only after V is green)
 

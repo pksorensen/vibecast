@@ -35,6 +35,10 @@ type row struct {
 	origin string
 	keys   []string // messages that are part of the conversation. Queued ones are not
 	text   string
+	id     string
+	prompt string // what a person or vibecast said
+	began  []Tool
+	ended  []Tool // only ID and OK
 }
 
 type screen struct {
@@ -97,10 +101,14 @@ func (s *terminalSession) Events(after Cursor) ([]Event, Cursor, error) {
 					take(time.Time{})
 					c.File, c.Offset, c.Turn = "", 0, ""
 				}
+				if s.rt.Whole && e.Session != c.Session {
+					c.Since = h.rec.At.UnixNano()
+				}
 				c.Session = e.Session
 			}
 			events = append(events, e)
 		}
+		found := c.File == "" && h.transcript != ""
 		if c.File == "" {
 			c.File = h.transcript
 		}
@@ -108,6 +116,9 @@ func (s *terminalSession) Events(after Cursor) ([]Event, Cursor, error) {
 			events = append(events, Event{Type: EventRequest, At: h.rec.At, Request: h.rec.Request})
 		}
 		c.Hooks = h.end
+		if s.rt.Whole && found {
+			return events, c, nil // the transcript's rows belong between the next hooks
+		}
 	}
 	if len(hooks) < hookPageMax {
 		take(time.Time{})
@@ -158,9 +169,35 @@ func (s *terminalSession) rowEvents(c *Cursor, r transcriptRow) []Event {
 	if len(r.keys) > 0 {
 		out = append(out, Event{Type: EventAccepted, At: r.at, TurnID: c.Turn, Keys: r.keys})
 	}
+	id := r.id
+	if id == "" {
+		id = fmt.Sprintf("row%d", r.end)
+	}
+	if s.rt.Whole {
+		for i, p := range splitMessage(r.prompt) {
+			e := Event{Type: EventMessage, At: r.at, TurnID: c.Turn, ID: id, Key: p.key, Text: p.text}
+			if i > 0 && p.key == "" {
+				e.ID = fmt.Sprintf("%s.%d", id, i)
+			}
+			out = append(out, e)
+		}
+	}
 	if r.text != "" {
 		s.said = r.text
-		out = append(out, Event{Type: EventText, At: r.at, TurnID: c.Turn, Text: r.text})
+		out = append(out, Event{Type: EventText, At: r.at, TurnID: c.Turn, Text: r.text, ID: id})
+	}
+	if s.rt.Whole {
+		for i := range r.began {
+			out = append(out, Event{Type: EventToolStarted, At: r.at, TurnID: c.Turn, Tool: &r.began[i]})
+		}
+		for i := range r.ended {
+			out = append(out, Event{Type: EventToolEnded, At: r.at, TurnID: c.Turn, Tool: &r.ended[i]})
+		}
+		if c.Since > 0 && !r.at.IsZero() && r.at.UnixNano() < c.Since {
+			for i := range out {
+				out[i].Old = true
+			}
+		}
 	}
 	return out
 }
@@ -201,7 +238,7 @@ func (s *terminalSession) look() (screen, error) {
 	return s.d.screen(c), nil
 }
 
-func (s *terminalSession) Deliver(ctx context.Context, text string, before func() error) error {
+func (s *terminalSession) Deliver(ctx context.Context, text string, before, entering func() error) error {
 	unlock, err := s.rt.Pane.Lock()
 	if err != nil {
 		return ErrNotNow
@@ -220,10 +257,21 @@ func (s *terminalSession) Deliver(ctx context.Context, text string, before func(
 	last := ""
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
 		if !pause(ctx, 120*time.Millisecond) {
-			return ErrUnsure
+			return ErrNotSent
 		}
 		now, err := s.look()
 		if err == nil && now.input && now.draft != "" && now.draft == last {
+			if entering != nil {
+				if err := entering(); err != nil {
+					return fmt.Errorf("%w: %v", ErrNotSent, err)
+				}
+				entering = nil
+				// That took time, and a dialog may have opened meanwhile.
+				if again, err := s.look(); err != nil || !again.input || again.draft != now.draft {
+					last = ""
+					continue
+				}
+			}
 			if err := s.rt.Pane.Key("Enter"); err != nil {
 				return fmt.Errorf("%w: %v", ErrUnsure, err)
 			}
@@ -231,7 +279,7 @@ func (s *terminalSession) Deliver(ctx context.Context, text string, before func(
 		}
 		last = now.draft
 	}
-	return ErrUnsure
+	return ErrNotSent
 }
 
 // emptyBox clears what an earlier delivery, or a person who left, has typed and not sent.
@@ -249,6 +297,19 @@ func (s *terminalSession) emptyBox(ctx context.Context) error {
 		}
 	}
 	return ErrNotNow
+}
+
+func (s *terminalSession) Withdraw(ctx context.Context) error {
+	unlock, err := s.rt.Pane.Lock()
+	if err != nil {
+		return ErrNotNow
+	}
+	defer unlock()
+	if err := s.emptyBox(ctx); err != nil {
+		return err
+	}
+	pause(ctx, 300*time.Millisecond) // a slow terminal may only now show what was pasted
+	return s.emptyBox(ctx)
 }
 
 func (s *terminalSession) Nudge() error {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"time"
@@ -156,14 +155,10 @@ func (w *worker) enqueue(key string, h handled, text string) {
 		w.accept(key)
 		return
 	}
-	composed := agent.Compose(key, text)
-	if len(composed) > longText {
-		file := filepath.Join(w.dir.files(), key+".txt")
-		if err := agent.WriteFile(file, []byte(text)); err != nil {
-			log.Printf("message %s: %v", key, err)
-			return // it comes again
-		}
-		composed = agent.Compose(key, "This message is too long for the terminal. Read all of it before you answer, it is in the file "+file)
+	composed, err := w.dir.compose(key, text)
+	if err != nil {
+		log.Printf("message %s: %v", key, err)
+		return // it comes again
 	}
 	w.waiting = append(w.waiting, delivery{key, composed, h})
 }
@@ -294,7 +289,7 @@ func (w *worker) deliver(ctx context.Context) error {
 		d.item.Phase, d.item.At = typing, time.Now().UTC()
 		w.st.Items[d.key] = &d.item
 		return w.save()
-	})
+	}, nil)
 	if _, written := w.st.Items[d.key]; !written {
 		if !errors.Is(err, agent.ErrNotNow) {
 			return err

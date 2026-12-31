@@ -436,8 +436,8 @@ func TestPermission(t *testing.T) {
 				t.Errorf("%s: the command ran = %t", decision, exists(marker))
 			}
 			id := req.Data["requestId"].(string)
-			if f.p.acks[id] != "done" || f.p.untilEvent("request.resolved", 1).Data["by"] != "web" {
-				t.Errorf("ack %q", f.p.acks[id])
+			if f.p.ack(id) != "done" || f.p.untilEvent("request.resolved", 1).Data["by"] != "web" {
+				t.Errorf("ack %q", f.p.ack(id))
 			}
 		})
 	}

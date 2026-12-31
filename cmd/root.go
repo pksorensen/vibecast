@@ -64,6 +64,9 @@ func Execute() {
 		case "agents":
 			RunAgents(os.Args[2:])
 			return
+		case "acp":
+			RunACP(os.Args[2:])
+			return
 		}
 	}
 

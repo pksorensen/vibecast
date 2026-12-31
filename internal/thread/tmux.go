@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -130,6 +132,9 @@ type launch struct {
 	Argv []string `json:"argv"`
 	Env  []string `json:"env"`
 	Dir  string   `json:"dir"`
+	// Keep makes `thread exec` look after an agent whose owner is gone, and end it after this
+	// time. A thread has none: its runner comes back.
+	Keep *time.Duration `json:"keep,omitempty"`
 }
 
 // agentProcess is written by the small parent around the agent, which can tell how it ended.
@@ -157,7 +162,9 @@ func (t tmux) start(gen string, l launch) error {
 	if err := agent.WriteJSON(file, l); err != nil {
 		return err
 	}
-	_, err = t.run("new-session", "-d", "-s", "thread", "-x", "180", "-y", "50", "-c", l.Dir, self, "thread", "exec", file)
+	// tmux expands formats in the folder's name, and "#(...)" runs a command.
+	folder := strings.ReplaceAll(l.Dir, "#", "##")
+	_, err = t.run("new-session", "-d", "-s", "thread", "-x", "180", "-y", "50", "-c", folder, self, "thread", "exec", file)
 	return err
 }
 
@@ -178,22 +185,33 @@ func Exec(file string) int {
 	}
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT)
+	told := make(chan struct{}) // closed when we are asked to end
+	var mind *minder
+	if l.Keep != nil {
+		mind = &minder{dir: threadDir(filepath.Dir(gen)), gen: gen, keep: *l.Keep, told: told}
+	}
 	c := &exec.Cmd{Path: l.Argv[0], Args: l.Argv, Env: l.Env, Dir: l.Dir, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	end := agentExit{Code: 127}
 	if err := c.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		go func() { <-signals; close(told) }()
 	} else {
 		err := agent.WriteJSON(filepath.Join(gen, "agent.json"), agentProcess{agent.FindProcess(os.Getpid()), agent.FindProcess(c.Process.Pid)})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 		go func() {
+			var once sync.Once
 			for s := range signals {
 				if s == syscall.SIGTERM || s == syscall.SIGHUP {
+					once.Do(func() { close(told) })
 					_ = c.Process.Signal(s)
 				}
 			}
 		}()
+		if mind != nil {
+			mind.start(c.Process)
+		}
 		_ = c.Wait()
 		end.Code = c.ProcessState.ExitCode()
 		if ws, ok := c.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
@@ -203,5 +221,99 @@ func Exec(file string) int {
 	if err := agent.WriteJSON(filepath.Join(gen, "exit.json"), end); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
+	if mind != nil {
+		mind.finish()
+	}
 	return max(end.Code, 0)
+}
+
+// minder is the part of `thread exec` that prevents orphans. The session's owner holds
+// worker.lock while it lives. When the lock has been free for long enough, nobody is coming back.
+// When the session's folder is removed, nobody can: the socket was in it, and what the hooks write.
+type minder struct {
+	dir   threadDir
+	gen   string
+	keep  time.Duration
+	told  chan struct{}
+	ended chan struct{}
+	lock  chan *os.File // the lock, when the minder ended the agent
+}
+
+func (m *minder) start(p *os.Process) {
+	m.ended, m.lock = make(chan struct{}), make(chan *os.File, 1)
+	go func() { m.lock <- m.watch(p) }()
+}
+
+func (m *minder) removed() bool {
+	_, err := os.Stat(m.gen)
+	return os.IsNotExist(err)
+}
+
+func (m *minder) watch(p *os.Process) *os.File {
+	var free time.Time
+	for {
+		select {
+		case <-m.ended:
+			return nil
+		case <-time.After(time.Second):
+		}
+		var lock *os.File
+		if !m.removed() {
+			var err error
+			if lock, err = lockFile(m.dir.path("worker.lock"), 0); err != nil {
+				free = time.Time{}
+				continue
+			}
+			if free.IsZero() {
+				free = time.Now()
+			}
+			if time.Since(free) < m.keep || (tmux{m.dir}).Held() {
+				lock.Close()
+				continue
+			}
+			m.dir.closeRequests()
+		}
+		_ = p.Signal(syscall.SIGTERM)
+		select {
+		case <-m.ended:
+		case <-time.After(10 * time.Second):
+			_ = p.Kill()
+		}
+		return lock
+	}
+}
+
+// finish ends the terminal after the agent, unless the owner does. A later agent of the same
+// session has the same socket, so it first makes sure that the server is its own.
+func (m *minder) finish() {
+	var lock *os.File
+	if m.ended != nil {
+		close(m.ended)
+		lock = <-m.lock
+	}
+	env := strings.Split(os.Getenv("TMUX"), ",") // socket, server pid, session
+	for lock == nil {
+		if m.removed() {
+			// Nobody can reach the server by its socket. It is ours if it is our parent.
+			if len(env) > 1 && env[1] == strconv.Itoa(os.Getppid()) {
+				_ = syscall.Kill(os.Getppid(), syscall.SIGTERM)
+			}
+			return
+		}
+		select {
+		case <-m.told:
+			return
+		case <-time.After(time.Second):
+		}
+		lock, _ = lockFile(m.dir.path("worker.lock"), 0)
+	}
+	defer lock.Close()
+	all := m.dir.generations()
+	server, err := tmux{m.dir}.run("display-message", "-p", "#{pid}")
+	if err == nil && len(env) > 1 && env[1] == strings.TrimSpace(server) && len(all) > 0 && m.dir.gen(all[len(all)-1]) == m.gen {
+		// The server ends us with it, so its socket goes first and a signal has to do.
+		_ = os.Remove(m.dir.path("tmux"))
+		pid, _ := strconv.Atoi(env[1])
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
 }

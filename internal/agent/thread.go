@@ -25,6 +25,8 @@ var (
 	ErrNotNow = errors.New("the agent cannot take a message now")
 	// ErrUnsure: something was typed, but not confirmed as sent.
 	ErrUnsure = errors.New("the message was typed but not seen sent")
+	// ErrNotSent: something was typed, and Enter has not been pressed. It is an ErrUnsure too.
+	ErrNotSent = fmt.Errorf("%w: Enter was not pressed", ErrUnsure)
 )
 
 // Readiness is what `vibecast agents probe` reports.
@@ -88,10 +90,14 @@ type ThreadAdapter interface {
 // loses nor repeats one.
 type Session interface {
 	Events(after Cursor) ([]Event, Cursor, error)
-	// Deliver types a message. before is called at the last moment nothing has been typed.
-	Deliver(ctx context.Context, text string, before func() error) error
+	// Deliver types a message. before is called at the last moment nothing has been typed, and
+	// entering, which may be nil, at the last moment Enter has not been pressed.
+	Deliver(ctx context.Context, text string, before, entering func() error) error
 	// Nudge sends Enter again when the typed text is still in the input box.
 	Nudge() error
+	// Withdraw clears text that was typed without Enter. nil means that the box is empty. It says
+	// nothing about a message for which Enter was pressed: the screen may be behind.
+	Withdraw(ctx context.Context) error
 	Interrupt() error
 	Answer(requestID string, a Answer) error
 	// Blocked names a start-up dialog that only a person can answer, or "".
@@ -103,6 +109,9 @@ type Runtime struct {
 	Pane     Pane
 	Spool    string
 	Requests string
+	// Whole also reports the conversation itself from the transcript: what a person said and which
+	// tools were used, so that history and live output come from the same rows.
+	Whole bool
 }
 
 // Pane is the agent's terminal.
@@ -121,6 +130,7 @@ type Cursor struct {
 	File    string `json:"file,omitempty"`
 	Offset  int64  `json:"offset"`
 	Turn    string `json:"turn,omitempty"`
+	Since   int64  `json:"since,omitempty"` // with Whole: when the terminal came to this conversation, in ns
 }
 
 type EventType string
@@ -137,6 +147,7 @@ const (
 	EventRequest     EventType = "request"
 	EventBackground  EventType = "background"
 	EventLogin       EventType = "login"
+	EventMessage     EventType = "message" // what the agent was told; only with Runtime.Whole
 )
 
 type Event struct {
@@ -152,6 +163,10 @@ type Event struct {
 	Tool    *Tool
 	Request *Request
 	Count   int
+	ID      string // the row a text or message is in
+	Key     string // the id line of a message, when it has one
+	Agent   string // a subagent of the agent did this
+	Old     bool   // it was in the conversation before the terminal came to it
 }
 
 type Tool struct {
@@ -168,10 +183,16 @@ type Request struct {
 	Generation int             `json:"generation"`
 	OpenedAt   time.Time       `json:"openedAt"`
 	Hook       Process         `json:"hook"`
+	ToolID     string          `json:"toolId,omitempty"` // the tool call that needs permission, when known
+	Agent      string          `json:"agent,omitempty"`  // the subagent that asks
+	Input      json.RawMessage `json:"input,omitempty"`  // all the tool is asked to do. Detail may leave some of it out
 }
 
+// AskInText answers a question when nobody can be shown a form. The agent gets only the reason.
+const AskInText = "ask-in-text"
+
 type Answer struct {
-	Decision string          `json:"decision,omitempty"` // allow | deny
+	Decision string          `json:"decision,omitempty"` // allow | deny | AskInText
 	Reason   string          `json:"reason,omitempty"`
 	Answers  json.RawMessage `json:"answers,omitempty"`
 }
@@ -242,6 +263,56 @@ func FindKeys(prompt string) []string {
 		}
 	}
 	return keys
+}
+
+type part struct{ key, text string }
+
+// splitMessage takes a prompt apart at its id lines. An agent may put several queued messages in
+// one prompt, and what stands before the first id line was typed by a person.
+func splitMessage(prompt string) []part {
+	var parts []part
+	var lines []string
+	key := ""
+	add := func() {
+		if text := strings.TrimSpace(strings.Join(lines, "\n")); text != "" || key != "" {
+			parts = append(parts, part{key, text})
+		}
+		lines = nil
+	}
+	for _, l := range strings.Split(prompt, "\n") {
+		if keys := FindKeys(l); len(keys) > 0 {
+			add()
+			key = keys[0]
+			continue
+		}
+		lines = append(lines, l)
+	}
+	add()
+	return parts
+}
+
+// ── History ──────────────────────────────────────────────────────────────────
+
+// History reads a conversation's file from an offset up to another, or to its end when upTo is
+// negative. It returns the same events as Session.Events with Runtime.Whole, and where it stopped.
+func History(a ThreadAdapter, file string, from, upTo int64) ([]Event, int64, error) {
+	s, ok := a.Attach(Runtime{Whole: true}).(*terminalSession)
+	if !ok {
+		return nil, from, fmt.Errorf("%s has no history", a.Kind())
+	}
+	c := Cursor{File: file, Offset: from}
+	rows, err := s.rows(c)
+	if err != nil {
+		return nil, from, err
+	}
+	var events []Event
+	for _, r := range rows {
+		if upTo >= 0 && r.end > upTo {
+			break
+		}
+		events = append(events, s.rowEvents(&c, r)...)
+	}
+	return events, c.Offset, nil
 }
 
 // ── Presence ─────────────────────────────────────────────────────────────────

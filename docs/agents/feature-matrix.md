@@ -124,3 +124,4 @@ Support legend: ✅ full · 🟡 partial/with-caveat · ❌ none · (cap) = capa
 | `vibecast_tools` (stop_broadcast et al.) | ✅ MCP | ✅ MCP | ✅ extension-registered |
 | `transcript.upload` | ✅ (claude-jsonl) | ❌ (v1; format differs) | ❌ (v1) |
 | `usage.tokens` | ✅ | ✅ | ✅ |
+| ACP v2 through [`vibecast acp`](../acp.md) (tried with claude 2.1.358) | ✅ | ❌ needs a `ThreadAdapter` | ❌ needs a `ThreadAdapter` |

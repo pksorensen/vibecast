@@ -111,6 +111,7 @@ func (d threadDir) gen(n int) string        { return d.path(fmt.Sprintf("gen-%d"
 func (d threadDir) requests() string        { return d.path("requests") }
 func (d threadDir) files() string           { return d.path("files") }
 func (d threadDir) home() string            { return d.path("home") }
+func (d threadDir) name() string            { return filepath.Base(string(d)) }
 func (d threadDir) worker() string          { return d.path("worker.json") }
 
 // generations lists the wakes that have left files, oldest first.
@@ -127,9 +128,15 @@ func (d threadDir) generations() []int {
 	return out
 }
 
+// openThreadDir makes the folders of a thread. Without a generation it leaves out what only a
+// thread's worker needs.
 func openThreadDir(state, id string, generation int) (threadDir, error) {
 	d := threadDir(filepath.Join(state, id))
-	for _, p := range []string{string(d), d.requests(), d.files(), d.home(), d.gen(generation), filepath.Join(state, "locks")} {
+	folders := []string{string(d), d.requests(), d.files(), d.home()}
+	if generation > 0 {
+		folders = append(folders, d.gen(generation), filepath.Join(state, "locks"))
+	}
+	for _, p := range folders {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			return "", err
 		}
@@ -145,6 +152,8 @@ func openThreadDir(state, id string, generation int) (threadDir, error) {
 }
 
 // lockFile takes a lock that the kernel drops when the process dies.
+var errLocked = errors.New("locked by another process")
+
 func lockFile(path string, wait time.Duration) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -157,7 +166,7 @@ func lockFile(path string, wait time.Duration) (*os.File, error) {
 		}
 		if time.Now().After(end) {
 			f.Close()
-			return nil, fmt.Errorf("%s is locked by another process", path)
+			return nil, fmt.Errorf("%s is %w", path, errLocked)
 		}
 	}
 }

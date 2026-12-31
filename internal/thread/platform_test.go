@@ -154,6 +154,12 @@ func (p *platform) record(e recorded) {
 	}
 }
 
+func (p *platform) ack(id string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.acks[id]
+}
+
 func (p *platform) push(item map[string]any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

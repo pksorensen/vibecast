@@ -46,24 +46,19 @@ type delivery struct {
 // worker is one thread's wake. Everything but the uploader, the lease and the inbox runs in one
 // goroutine, and only that one touches the state.
 type worker struct {
+	Host
 	spec    *Spec
-	dir     threadDir
-	gen     string
-	t       timing
 	adapter agent.ThreadAdapter
 	c       *client
 	j       *journal
 	st      *state
-	term    tmux
 	talk    agent.Session
-	proc    agentProcess
 
 	events  []wireEvent // not written yet
 	waiting []delivery
 	notNow  time.Time // no delivery before this
 	heldAt  time.Time
 	killAt  time.Time
-	started time.Time
 	esc     time.Time // when Escape was sent
 	gone    map[string]time.Time
 
@@ -76,7 +71,7 @@ func newWorker(s *Spec, dir threadDir, generation int, a agent.ThreadAdapter, c 
 	if err != nil {
 		return nil, err
 	}
-	w := &worker{spec: s, dir: dir, gen: gen, t: t, adapter: a, c: c, j: j, st: st, term: tmux{dir}, gone: map[string]time.Time{}}
+	w := &worker{Host: Host{dir: dir, gen: gen, t: t, term: tmux{dir}}, spec: s, adapter: a, c: c, j: j, st: st, gone: map[string]time.Time{}}
 	w.talk = a.Attach(agent.Runtime{Pane: w.term, Spool: filepath.Join(gen, "hooks.jsonl"), Requests: dir.requests()})
 	_ = agent.ReadJSON(filepath.Join(gen, "agent.json"), &w.proc)
 	return w, nil
@@ -456,13 +451,13 @@ func (w *worker) firstInbox(ctx context.Context) error {
 }
 
 func (w *worker) launch(bin string) (int, error) {
-	self, err := os.Executable()
+	hook, err := hookCommand()
 	if err != nil {
 		return ExitOther, err
 	}
 	in := agent.ThreadLaunch{
 		Folder: w.spec.Folder, Dir: w.gen, Files: w.dir.files(),
-		Hook: "'" + strings.ReplaceAll(self, "'", `'\''`) + "' thread hook", HookLimit: w.t.hookLimit() + time.Minute,
+		Hook: hook, HookLimit: w.t.hookLimit() + time.Minute,
 		SessionID: w.st.SessionID, Resume: w.st.Resumed,
 		Model: w.spec.Model, Effort: w.spec.Effort, Auto: w.spec.PermissionPolicy == "auto",
 	}
@@ -485,13 +480,7 @@ func (w *worker) launch(bin string) (int, error) {
 		return ExitOther, err
 	}
 	w.term.kill() // a dead pane from an earlier wake
-	env := append(w.adapter.Environ(agentEnviron(os.Environ(), w.spec.Token)),
-		"VIBECAST_THREAD_ID="+w.spec.ThreadID,
-		fmt.Sprintf("VIBECAST_THREAD_GENERATION=%d", w.spec.Generation),
-		"VIBECAST_THREAD_DIR="+string(w.dir),
-		"VIBECAST_THREAD_AGENT="+w.spec.AgentKind,
-		"VIBECAST_THREAD_HOOK_LIMIT="+w.t.hookLimit().String(),
-		"VIBECAST_HOME="+w.dir.home())
+	env := w.environ(w.adapter, w.spec.ThreadID, w.spec.Generation, w.spec.AgentKind, w.spec.Token, w.t.hookLimit())
 	if err := w.term.start(w.gen, launch{Argv: argv, Env: env, Dir: w.spec.Folder}); err != nil {
 		return ExitOther, err
 	}
@@ -509,7 +498,7 @@ func agentEnviron(env []string, token string) []string {
 		for _, p := range []string{"VIBECAST_", "AGENTICS_", "PKS_", "ACTIONS_"} {
 			own = own || strings.HasPrefix(name, p)
 		}
-		if own || strings.Contains(value, token) {
+		if own || token != "" && strings.Contains(value, token) {
 			continue
 		}
 		out = append(out, kv)
@@ -531,35 +520,6 @@ func (w *worker) findAgent() error {
 		}
 	}
 	return w.save()
-}
-
-// appears waits for a sign that the agent was started.
-func (w *worker) appears(within time.Duration) bool {
-	for end := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
-		if agent.ReadJSON(filepath.Join(w.gen, "agent.json"), &w.proc) == nil {
-			return true
-		}
-		if _, err := os.Stat(filepath.Join(w.gen, "exit.json")); err == nil {
-			return true
-		}
-		if time.Now().After(end) {
-			return false
-		}
-	}
-}
-
-// takeBack undoes a launch that has shown nothing yet. When it returns true, no agent runs and
-// none can start any more. The one who removes launch.json decides: `thread exec` starts nothing
-// without it.
-func (w *worker) takeBack() bool {
-	if w.appears(0) {
-		return false
-	}
-	if os.Remove(filepath.Join(w.gen, "launch.json")) != nil && w.appears(5*time.Second) {
-		return false // it was just starting
-	}
-	w.term.kill()
-	return !w.appears(500 * time.Millisecond)
 }
 
 // recoverCommands answers for a command that a killed worker was in the middle of.
@@ -953,31 +913,7 @@ func (w *worker) stop(why string) {
 
 // ── The end ──────────────────────────────────────────────────────────────────
 
-func (w *worker) agentEnded() (agentExit, bool) {
-	if w.proc.Agent.Pid == 0 {
-		_ = agent.ReadJSON(filepath.Join(w.gen, "agent.json"), &w.proc)
-	}
-	var e agentExit
-	if agent.ReadJSON(filepath.Join(w.gen, "exit.json"), &e) == nil {
-		return e, true
-	}
-	if w.proc.Agent.Pid == 0 {
-		// On a busy machine it can take long to appear. Nobody waits for it when the wake is over.
-		if (time.Since(w.started) > w.t.ready || w.st.Stopping != "") && w.takeBack() {
-			return agentExit{Code: 127}, true // tmux or the small parent never got going
-		}
-		return e, false
-	}
-	if w.proc.Agent.Alive() || w.proc.Parent.Alive() {
-		return e, false
-	}
-	// Both are gone. The parent may have been a moment from writing the file.
-	time.Sleep(200 * time.Millisecond)
-	if agent.ReadJSON(filepath.Join(w.gen, "exit.json"), &e) == nil {
-		return e, true
-	}
-	return agentExit{Code: -1, Signal: "unknown"}, true
-}
+func (w *worker) agentEnded() (agentExit, bool) { return w.exited(w.st.Stopping != "") }
 
 // finish writes the verdict of a wake whose agent is confirmed gone.
 func (w *worker) finish(exit agentExit) error {

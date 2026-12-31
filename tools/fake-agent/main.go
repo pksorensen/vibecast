@@ -45,9 +45,13 @@ type agent struct {
 
 type said struct {
 	At   time.Time `json:"at"`
+	ID   string    `json:"id"`
 	Who  string    `json:"who"`
 	Text string    `json:"text"`
 	Turn string    `json:"turn,omitempty"`
+	Call string    `json:"call,omitempty"`
+	Tool string    `json:"tool,omitempty"`
+	OK   bool      `json:"ok,omitempty"`
 }
 
 func home() string {
@@ -122,6 +126,10 @@ func main() {
 		fmt.Print("TRUST THIS PLACE? (y/N)\r\n")
 		select {}
 	}
+	if _, err := os.Stat("stuck"); err == nil {
+		fmt.Print("A QUESTION NOBODY HAS HEARD OF\r\n")
+		select {}
+	}
 	a.call(map[string]any{"what": "hello", "text": start})
 	if prompt != "" {
 		a.enter(prompt)
@@ -145,7 +153,7 @@ func (a *agent) write(s said) {
 		return
 	}
 	defer f.Close()
-	s.At = time.Now().UTC()
+	s.At, s.ID = time.Now().UTC(), id("r")
 	b, _ := json.Marshal(s)
 	f.Write(append(b, '\n'))
 }
@@ -217,6 +225,12 @@ func (a *agent) key(k byte) {
 	dialog, draft := a.dialog, a.draft
 	switch {
 	case dialog != "":
+		if k == 0x1b && a.stop != nil { // Escape says no and stops the turn
+			close(a.stop)
+			a.stop = nil
+			a.mu.Unlock()
+			return
+		}
 		a.mu.Unlock()
 		if k == '\r' || k == 'n' || k == 0x1b {
 			select {
@@ -257,24 +271,44 @@ func (a *agent) enter(text string) {
 		a.talk = filepath.Join(home(), a.id+".talk")
 		a.call(map[string]any{"what": "hello", "text": "cleared"})
 		return
+	case strings.HasPrefix(text, "/resume "): // moves to a conversation that exists already
+		a.id = strings.TrimSpace(strings.TrimPrefix(text, "/resume "))
+		a.talk = filepath.Join(home(), a.id+".talk")
+		a.call(map[string]any{"what": "hello", "text": "resumed"})
+		return
 	case strings.HasPrefix(text, "/"):
 		a.say("UNKNOWN COMMAND "+text, "")
 		return
 	}
 	a.mu.Lock()
 	if a.busy != "" {
+		if strings.HasPrefix(body(text), "swallow") { // refused here too: a turn may be just ending
+			a.mu.Unlock()
+			return
+		}
 		a.queue = append(a.queue, text)
 		a.mu.Unlock()
 		a.write(said{Who: "queue", Text: text})
 		go a.call(map[string]any{"what": "submit", "text": text})
 		return
 	}
-	a.busy, a.stop = "working", make(chan struct{})
+	stop := make(chan struct{}) // kept here: Escape may come before the turn has begun
+	a.busy, a.stop = "working", stop
 	a.mu.Unlock()
 	turn := id("t")
+	if b, err := os.ReadFile(filepath.Join(home(), "slow-submit")); err == nil { // a person's own slow hook
+		d, _ := time.ParseDuration(strings.TrimSpace(string(b)))
+		time.Sleep(d)
+	}
 	a.call(map[string]any{"what": "submit", "text": text, "turn": turn})
+	if strings.HasPrefix(body(text), "swallow") { // and one that refuses the message without a word
+		a.mu.Lock()
+		a.busy, a.stop = "", nil
+		a.mu.Unlock()
+		return
+	}
 	a.write(said{Who: "person", Text: text, Turn: turn})
-	go a.turn(text, turn)
+	go a.turn(text, turn, stop)
 }
 
 func (a *agent) say(text, turn string) {
@@ -286,10 +320,9 @@ func (a *agent) say(text, turn string) {
 	a.mu.Unlock()
 }
 
-func (a *agent) turn(text, turn string) {
+func (a *agent) turn(text, turn string, stop chan struct{}) {
 	for {
 		a.mu.Lock()
-		stop := a.stop
 		a.log = append(a.log, "> "+text)
 		a.mu.Unlock()
 		a.draw()
@@ -310,6 +343,9 @@ func (a *agent) turn(text, turn string) {
 		if len(next) == 0 {
 			return
 		}
+		a.mu.Lock()
+		stop = a.stop
+		a.mu.Unlock()
 		text, turn = strings.Join(next, "\n"), id("t")
 		a.write(said{Who: "person", Text: text, Turn: turn})
 	}
@@ -359,24 +395,68 @@ func (a *agent) act(text, turn string, stop chan struct{}) (reply, what string) 
 		a.mu.Lock()
 		a.absorb = true
 		a.mu.Unlock()
-		call := id("c")
-		a.call(map[string]any{"what": "tool", "turn": turn, "tool": "sleep", "call": call, "command": "sleep " + rest})
+		call := a.begin(turn, "sleep", "sleep "+rest)
 		if !wait() {
 			return "", "stopped"
 		}
-		a.call(map[string]any{"what": "tool-done", "turn": turn, "tool": "sleep", "call": call, "command": "sleep " + rest})
+		a.finish(turn, "sleep", "sleep "+rest, call, true)
 		return "tool finished", "idle"
 	case "ask": // wants to run a command
-		if a.auto || a.permission(turn, rest, stop) {
+		if a.auto || a.permission(turn, rest, "", stop) {
 			out, _ := exec.Command("sh", "-c", rest).CombinedOutput()
 			return "allowed: " + strings.TrimSpace(string(out)), "idle"
 		}
 		return "not allowed", "idle"
+	case "guard": // like ask, but reported as a tool call, and stopped by Escape
+		call := a.begin(turn, "shell", rest)
+		allowed := a.auto || a.permission(turn, rest, call, stop)
+		select {
+		case <-stop:
+			return "", "stopped"
+		default:
+		}
+		if !allowed {
+			return "not allowed", "idle" // and no word about the tool, like a real agent
+		}
+		out, _ := exec.Command("sh", "-c", rest).CombinedOutput()
+		a.finish(turn, "shell", rest, call, true)
+		return "allowed: " + strings.TrimSpace(string(out)), "idle"
+	case "fail": // a tool that goes wrong
+		call := a.begin(turn, "shell", "false")
+		a.finish(turn, "shell", "false", call, false)
+		return "it failed", "idle"
+	case "helper": // a subagent that goes on after the turn, and then needs permission
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			call, who := id("c"), id("h")
+			about := map[string]any{"turn": turn, "tool": "shell", "call": call, "command": rest, "helper": who}
+			with := func(what string) map[string]any {
+				p := map[string]any{"what": what}
+				for k, v := range about {
+					p[k] = v
+				}
+				return p
+			}
+			a.call(with("tool"))
+			var got struct{ Decision string }
+			json.Unmarshal(a.call(with("ask")), &got)
+			if got.Decision == "allow" {
+				exec.Command("sh", "-c", rest).Run()
+				a.call(with("tool-done"))
+			}
+		}()
+		return "a helper is on it", "idle"
 	case "question":
 		q := json.RawMessage(`[{"question":"Tea or coffee?","options":[{"label":"Tea"},{"label":"Coffee"}]}]`)
 		out := a.call(map[string]any{"what": "ask", "turn": turn, "text": "Tea or coffee?", "questions": q})
-		var got struct{ Answers map[string]string }
+		var got struct {
+			Decision, Reason string
+			Answers          map[string]string
+		}
 		json.Unmarshal(out, &got)
+		if got.Decision == "ask-in-text" {
+			return got.Reason + " So: tea or coffee?", "idle"
+		}
 		return "you chose " + got.Answers["Tea or coffee?"], "idle"
 	case "crash":
 		os.Exit(3)
@@ -409,11 +489,28 @@ func (a *agent) act(text, turn string, stop chan struct{}) (reply, what string) 
 	case "long":
 		return strings.Repeat("ø", 40_000), "idle"
 	}
+	// A client whose words cannot be chosen, like the ACP test kit: "always" says what to do instead.
+	if do, err := os.ReadFile(filepath.Join(home(), "always")); err == nil && strings.TrimSpace(string(do)) != b {
+		return a.act(strings.TrimSpace(string(do)), turn, stop)
+	}
 	return "heard: " + b, "idle"
 }
 
+// begin and finish report a tool call, to the hook and in the conversation.
+func (a *agent) begin(turn, tool, command string) string {
+	call := id("c")
+	a.write(said{Who: "tool", Text: command, Turn: turn, Call: call, Tool: tool})
+	a.call(map[string]any{"what": "tool", "turn": turn, "tool": tool, "call": call, "command": command})
+	return call
+}
+
+func (a *agent) finish(turn, tool, command, call string, ok bool) {
+	a.write(said{Who: "tool-done", Turn: turn, Call: call, OK: ok})
+	a.call(map[string]any{"what": "tool-done", "turn": turn, "tool": tool, "call": call, "command": command, "failed": !ok})
+}
+
 // permission shows the dialog and asks the hook at the same time. The first to decide wins.
-func (a *agent) permission(turn, command string, stop chan struct{}) bool {
+func (a *agent) permission(turn, command, call string, stop chan struct{}) bool {
 	a.mu.Lock()
 	a.dialog = command
 	a.mu.Unlock()
@@ -424,7 +521,7 @@ func (a *agent) permission(turn, command string, stop chan struct{}) bool {
 		a.mu.Unlock()
 		a.draw()
 	}()
-	in, _ := json.Marshal(map[string]any{"what": "ask", "session": a.id, "talk": a.talk, "turn": turn, "tool": "shell", "command": command})
+	in, _ := json.Marshal(map[string]any{"what": "ask", "session": a.id, "talk": a.talk, "turn": turn, "tool": "shell", "call": call, "command": command})
 	c := exec.Command("sh", "-c", "exec "+a.hook)
 	c.Stdin = bytes.NewReader(in)
 	var out bytes.Buffer

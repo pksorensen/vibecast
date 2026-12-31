@@ -39,6 +39,7 @@ This provisions an Azure VM, opens a devcontainer, and starts a vibecast session
 | [docs/hooks.md](docs/hooks.md) | Claude Code hook integration — events, masking, activity log |
 | [docs/session-resume.md](docs/session-resume.md) | Session recovery — three paths, what gets persisted, broadcast ID continuity |
 | [docs/alp-operator.md](docs/alp-operator.md) | vibecast as an ALP Operator — job flow, env vars, trust boundaries |
+| [docs/acp.md](docs/acp.md) | `vibecast acp` — any Agent Client Protocol client, with the agent in its real terminal |
 | [docs/self-hosting.md](docs/self-hosting.md) | Running your own server — Docker, env vars, auth |
 | [docs/development.md](docs/development.md) | Build from source, full command list, environment variables |
 

@@ -26,7 +26,7 @@ func TestRemoteInputSwitchedOffWhileAwake(t *testing.T) {
 	f.p.say("message-2", "two")
 	f.p.push(map[string]any{"itemId": "command-1", "kind": "command", "type": "sleep"})
 	time.Sleep(4 * time.Second)
-	if n := len(f.p.all("turn.started")); n != 1 || len(f.p.all("agent.exited")) > 0 || f.p.acks["command-1"] != "" {
+	if n := len(f.p.all("turn.started")); n != 1 || len(f.p.all("agent.exited")) > 0 || f.p.ack("command-1") != "" {
 		t.Fatalf("input was taken in while it was switched off\n%s", f.p.dump())
 	}
 
