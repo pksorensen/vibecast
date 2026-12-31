@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.47](https://github.com/pksorensen/vibecast/compare/v0.1.46...v0.1.47) (2026-12-31)
+
+
+### Features
+
+* vibecast acp can run codex ([b335b12](https://github.com/pksorensen/vibecast/commit/b335b12f922e78d78d5771d7e9fd49bb153cd594))
+
 ## [0.1.46](https://github.com/pksorensen/vibecast/compare/v0.1.45...v0.1.46) (2026-12-31)
 
 
