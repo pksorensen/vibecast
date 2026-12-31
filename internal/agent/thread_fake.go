@@ -24,7 +24,6 @@ func (fakeThread) Kind() Kind                     { return KindFake }
 func (fakeThread) BinaryName() string             { return "vibecast-fake-agent" }
 func (fakeThread) Models() []Model                { return fakeModels }
 func (fakeThread) Environ(env []string) []string  { return env }
-func (fakeThread) NewSessionID() string           { return "fake-" + util.GenerateUUIDv4() }
 func (fakeThread) ResumeCommand(id string) string { return "vibecast-fake-agent --resume " + id }
 func (fakeThread) OpenBy(id string) int           { return openWith(id, "--resume", "--new") }
 func (fakeThread) Attach(rt Runtime) Session      { return &terminalSession{rt: rt, d: fakeDialect{}} }
@@ -41,6 +40,14 @@ func fakeHome() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".vibecast-fake-agent")
+}
+
+// NewSessionID is "" when the test wants an agent that names its conversations itself.
+func (fakeThread) NewSessionID() string {
+	if _, err := os.Stat(filepath.Join(fakeHome(), "names-itself")); err == nil {
+		return ""
+	}
+	return "fake-" + util.GenerateUUIDv4()
 }
 
 func (fakeThread) Preflight(ctx context.Context, bin string) (Readiness, error) {
@@ -77,7 +84,7 @@ func (fakeThread) Plan(bin string, in ThreadLaunch) ([]string, error) {
 	}
 	if in.Resume {
 		argv = append(argv, "--resume", in.SessionID)
-	} else {
+	} else if in.SessionID != "" {
 		argv = append(argv, "--new", in.SessionID)
 	}
 	if in.Prompt != "" {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/pksorensen/vibecast/internal/agent"
 	"github.com/pksorensen/vibecast/internal/thread"
+	"github.com/pksorensen/vibecast/internal/util"
 )
 
 // Problem is an error the client is told about.
@@ -175,9 +176,13 @@ func errLeaving() *Problem { return problem(internal, "vibecast is ending") }
 
 // create starts an agent with a new conversation. done is called when it is ready.
 func (h *hub) create(folder string, done func(id string, err *Problem)) (abort func()) {
-	id := h.Agent.NewSessionID()
+	conv := h.Agent.NewSessionID()
+	id := conv
+	if id == "" {
+		id = util.GenerateUUIDv4() // the agent names its conversation later, and the client needs a name now
+	}
 	s := newSession(h, id)
-	s.rec = &record{SessionID: id, AgentKind: h.Agent.Kind(), Folder: folder, CreatedAt: time.Now().UTC(), Conversations: []conversation{{ID: id}}}
+	s.rec = &record{SessionID: id, AgentKind: h.Agent.Kind(), Folder: folder, CreatedAt: time.Now().UTC(), Conversations: []conversation{{ID: conv}}}
 	h.mu.Lock()
 	leaving := h.leaving
 	if !leaving {

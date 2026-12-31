@@ -13,7 +13,7 @@ import (
 	"github.com/pksorensen/vibecast/internal/thread"
 )
 
-const acpUsage = `usage: vibecast acp [--agent claude|fake] [--keep 30m]
+const acpUsage = `usage: vibecast acp [--agent claude|codex|fake] [--keep 30m]
        vibecast acp list [--json]
        vibecast acp attach SESSION`
 

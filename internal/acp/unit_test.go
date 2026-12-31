@@ -111,3 +111,18 @@ func TestTheEndOfAnotherTurn(t *testing.T) {
 		t.Error("the message was given up")
 	}
 }
+
+func TestARecordFollowsTheTerminal(t *testing.T) {
+	r := record{Conversations: []conversation{{ID: "a", Since: 10}}}
+	seen := []conversation{{ID: "a", Since: 10}, {ID: "b", Since: 20}, {ID: "a", Since: 30}}
+	if !r.follow(seen) || len(r.Conversations) != 3 || r.last().ID != "a" || r.last().Since != 30 {
+		t.Errorf("%+v", r.Conversations)
+	}
+	if r.follow(seen) {
+		t.Errorf("twice: %+v", r.Conversations)
+	}
+	n := record{Conversations: []conversation{{}}}
+	if !n.follow(seen[:2]) || len(n.Conversations) != 2 || n.Conversations[0].ID != "a" {
+		t.Errorf("%+v", n.Conversations)
+	}
+}

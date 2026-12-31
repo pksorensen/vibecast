@@ -62,6 +62,7 @@ type ask struct {
 	shown      bool
 	expired    bool // the hook gave up, and only the dialog in the terminal is left
 	background bool
+	own        bool      // the tool call is known from this request only, so nothing will tell its end
 	gone       time.Time // when the hook was first seen dead
 }
 
@@ -333,6 +334,11 @@ func takeUp(ctx context.Context, h *hub, id, folder string) (f found, err error)
 	} else if pid := h.Agent.OpenBy(f.rec.last().ID); pid != 0 {
 		return f, &Problem{Kind: inUse, Pid: pid, Message: "the conversation is open in another terminal"}
 	}
+	if f.talk == nil && host.Gen() != "" && f.rec.follow(sessionsOf(h.Agent.Attach(host.Runtime()))) {
+		if err := agent.WriteJSON(host.Path("session.json"), f.rec); err != nil {
+			return f, err
+		}
+	}
 	err = f.load(h.Agent)
 	return f, err
 }
@@ -383,6 +389,7 @@ func (f *found) load(a agent.ThreadAdapter) error {
 				continue
 			}
 			f.tl.apply(e, f.blocks)
+			c.Begun = c.Begun || e.Type == agent.EventMessage
 		}
 		if last && !agentRuns {
 			f.cur = agent.Cursor{Session: c.ID, File: file, Offset: end}
@@ -517,6 +524,11 @@ func (s *session) save() {
 func (s *session) start() {
 	s.phase, s.talk, s.why, s.noticed = starting, nil, nil, false
 	s.started, s.blocked, s.refused = time.Now(), time.Time{}, time.Time{}
+	if last := s.rec.last(); agent.NamesItself(s.hub.Agent) && !last.Begun && last.ID != "" {
+		*last = conversation{} // nothing was said in it, and the agent will name a new one
+		s.cur = agent.Cursor{}
+		s.save()
+	}
 	conv, cur, n, rec, host := *s.rec.last(), s.cur, len(s.rec.Conversations)-1, *s.rec, s.host
 	s.job(func(ctx context.Context) func() {
 		var missed []agent.Event
@@ -575,7 +587,8 @@ func (s *session) start() {
 	})
 }
 
-// checkStart waits for the agent to say that it is ready. ready is called from onSession.
+// checkStart waits for the agent to say that it is ready. ready is called from onSession, but an
+// agent that names its conversation says nothing before the first message, so its screen decides.
 func (s *session) checkStart() {
 	if s.working || time.Since(s.started) < time.Second || time.Since(s.blocked) < 700*time.Millisecond {
 		return
@@ -583,6 +596,8 @@ func (s *session) checkStart() {
 	s.blocked = time.Now()
 	if why := s.talk.Blocked(); why != "" {
 		s.failStart(problem(needsTerminal, "the agent needs a person before it can start: %s. Run %s once in %s", why, s.hub.Agent.BinaryName(), s.rec.Folder))
+	} else if agent.NamesItself(s.hub.Agent) && s.talk.Ready() {
+		s.ready()
 	} else if time.Since(s.started) > s.host.ReadyWithin() {
 		log.Printf("session %s: the agent did not start. Its screen:\n%s", s.id, s.host.Screen())
 		s.failStart(problem(needsTerminal, "the agent did not start in %v. Run %s once in %s to see why", s.host.ReadyWithin(), s.hub.Agent.BinaryName(), s.rec.Folder))
@@ -735,14 +750,20 @@ func (s *session) on(e agent.Event) {
 
 func (s *session) onSession(e agent.Event) {
 	if s.phase == starting {
-		if e.Session != s.rec.last().ID {
+		if last := s.rec.last(); last.ID != "" && e.Session != last.ID {
 			s.failStart(problem(internal, "the agent started another conversation than it was asked to"))
 			return
 		}
 		s.ready()
-		return
 	}
-	if e.Session == s.rec.last().ID {
+	last := s.rec.last()
+	if last.ID == "" {
+		last.ID, last.Since = e.Session, e.At.UnixNano()
+		if s.live {
+			s.save()
+		}
+	}
+	if e.Session == last.ID {
 		return
 	}
 	if s.turn != "" || s.ending != nil {
@@ -757,6 +778,13 @@ func (s *session) onSession(e agent.Event) {
 }
 
 func (s *session) onEntry(e agent.Event) {
+	if e.Type == agent.EventToolEnded && e.Agent == "" && e.Tool.Name != "" && s.tl.get(toolEntry, e.Tool.ID) == nil {
+		// Its beginning was never told, but the request for it was shown as a call. That is this one.
+		if had := s.tl.toolFor(e.Tool.Name, e.Tool.Summary); had != nil && had.own {
+			same := *e.Tool
+			same.ID, e.Tool = had.ID, &same
+		}
+	}
 	if e.Type != agent.EventMessage {
 		s.dropExpired()
 	}
@@ -901,7 +929,7 @@ func (s *session) onRequest(r *agent.Request) {
 		return
 	}
 	a := &ask{Request: r, background: r.Agent != ""}
-	if a.tool = s.tl.get(toolEntry, r.ToolID); a.tool == nil && r.ToolID == "" {
+	if a.tool = s.tl.get(toolEntry, r.ToolID); a.tool == nil && r.ToolID == "" && r.Agent == "" {
 		a.tool = s.tl.toolFor(r.Title, r.Detail)
 	}
 	if a.tool == nil && r.Kind == "permission" {
@@ -911,6 +939,8 @@ func (s *session) onRequest(r *agent.Request) {
 		}
 		a.tool = s.tl.add(&entry{Kind: toolEntry, ID: id, Tool: agent.Tool{ID: id, Name: r.Title, Summary: r.Detail}, Status: toolRunning, background: a.background})
 		s.tell(a.tool)
+		a.own = r.ToolID == ""
+		a.tool.own = a.own && !a.background
 	}
 	if !a.background && s.cancelling != nil {
 		s.cancelling.asks = append(s.cancelling.asks, r.ID)
@@ -952,8 +982,10 @@ func (s *session) answer(id string, answer agent.Answer) {
 		return // somebody was faster at the terminal; checkAsks sees it
 	}
 	a.shown = false // it is answered, so there is nothing to take back
-	if a.Kind == "permission" && answer.Decision != "allow" && a.tool.open() {
-		a.tool.Status = toolFailed
+	if a.Kind == "permission" && a.tool.open() && (answer.Decision != "allow" || a.own && a.background) {
+		if a.tool.Status = toolCompleted; answer.Decision != "allow" {
+			a.tool.Status = toolFailed
+		}
 		s.tell(a.tool)
 	}
 	s.dropAsk(a)
@@ -962,6 +994,10 @@ func (s *session) answer(id string, answer agent.Answer) {
 // dropAsk forgets a request, and takes it back from the client when that still has it.
 func (s *session) dropAsk(a *ask) {
 	s.asks = slices.DeleteFunc(s.asks, func(b *ask) bool { return a == b })
+	if a.own && a.background && a.tool.open() {
+		a.tool.Status = toolCancelled // nobody has seen an answer
+		s.tell(a.tool)
+	}
 	if a.shown && !a.expired {
 		s.hub.front.withdraw(s.id, a.ID)
 	}

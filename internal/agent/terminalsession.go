@@ -38,7 +38,11 @@ type row struct {
 	id     string
 	prompt string // what a person or vibecast said
 	began  []Tool
-	ended  []Tool // only ID and OK
+	ended  []Tool // ID and OK, and the rest when the row has it
+
+	outcome string // the turn has ended, for an agent that says it here and not with a hook
+	reason  string
+	login   bool // and that was because the sign-in is gone
 }
 
 type screen struct {
@@ -193,6 +197,14 @@ func (s *terminalSession) rowEvents(c *Cursor, r transcriptRow) []Event {
 		for i := range r.ended {
 			out = append(out, Event{Type: EventToolEnded, At: r.at, TurnID: c.Turn, Tool: &r.ended[i]})
 		}
+	}
+	if r.outcome != "" {
+		out = append(out, Event{Type: EventTurnEnded, At: r.at, TurnID: c.Turn, Outcome: r.outcome, Reason: r.reason})
+		if r.login {
+			out = append(out, Event{Type: EventLogin, At: r.at, Reason: "the agent's sign-in was refused"})
+		}
+	}
+	if s.rt.Whole {
 		if c.Since > 0 && !r.at.IsZero() && r.at.UnixNano() < c.Since {
 			for i := range out {
 				out[i].Old = true
@@ -343,6 +355,11 @@ func (s *terminalSession) Blocked() string {
 		return ""
 	}
 	return now.blocked
+}
+
+func (s *terminalSession) Ready() bool {
+	now, err := s.look()
+	return err == nil && now.input
 }
 
 func pause(ctx context.Context, d time.Duration) bool {

@@ -60,6 +60,7 @@ type fixture struct {
 	t                         *testing.T
 	root, home, agent, folder string
 	env                       []string
+	late                      bool // see namesItself
 }
 
 func setup(t *testing.T, env ...string) *fixture {
@@ -72,6 +73,9 @@ func setup(t *testing.T, env ...string) *fixture {
 	for _, d := range []string{f.home, f.agent, f.folder} {
 		os.MkdirAll(d, 0o700)
 	}
+	if os.Getenv("VIBECAST_TEST_NAMES_ITSELF") != "" { // all tests, with the other kind of agent
+		f.namesItself()
+	}
 	t.Cleanup(func() {
 		for _, s := range f.sockets() {
 			f.tmuxAt(s, "kill-server")
@@ -81,6 +85,23 @@ func setup(t *testing.T, env ...string) *fixture {
 		}
 	})
 	return f
+}
+
+// namesItself gives the agent the habit of choosing the ids of its conversations, and of telling
+// them only with the first message.
+func (f *fixture) namesItself() {
+	f.late = true
+	f.put(filepath.Join(f.agent, "names-itself"), "")
+}
+
+// conversation is what the agent calls the session's newest one, "" when that is not known.
+func (f *fixture) conversation(session string) string {
+	f.t.Helper()
+	r, err := readRecord(f.sessionDir(session))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return r.last().ID
 }
 
 func (f *fixture) sockets() []string {

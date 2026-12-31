@@ -5,6 +5,7 @@
 //   - text typed during a turn waits in a queue, and a queue entry on disk is not the conversation
 //   - Enter in a permission dialog approves
 //   - an unknown session cannot be resumed
+//   - with a file "names-itself" in its home, nobody can choose the id of a conversation
 //
 // The first word of a message says what it does; see act.
 package main
@@ -41,6 +42,7 @@ type agent struct {
 	decide     chan bool
 	stop       chan struct{}
 	background int
+	hello      string // not said yet
 }
 
 type said struct {
@@ -130,12 +132,22 @@ func main() {
 		fmt.Print("A QUESTION NOBODY HAS HEARD OF\r\n")
 		select {}
 	}
-	a.call(map[string]any{"what": "hello", "text": start})
+	a.greet(start)
 	if prompt != "" {
 		a.enter(prompt)
 	}
 	a.draw()
 	a.keys()
+}
+
+// greet tells which conversation this is. An agent that names its conversations itself does so
+// only with the first message, and has no file before that.
+func (a *agent) greet(how string) {
+	if _, err := os.Stat(filepath.Join(home(), "names-itself")); err == nil {
+		a.hello = how
+		return
+	}
+	a.call(map[string]any{"what": "hello", "text": how})
 }
 
 func (a *agent) call(payload map[string]any) []byte {
@@ -257,8 +269,19 @@ func (a *agent) key(k byte) {
 	}
 }
 
+func (a *agent) working() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.busy != ""
+}
+
 // enter is what pressing Enter does.
 func (a *agent) enter(text string) {
+	if strings.HasPrefix(text, "/new") || strings.HasPrefix(text, "/resume ") {
+		for a.working() { // a turn that is just ending belongs to the conversation before
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 	switch {
 	case strings.HasPrefix(text, "!"):
 		out, _ := exec.Command("sh", "-c", text[1:]).CombinedOutput()
@@ -269,12 +292,12 @@ func (a *agent) enter(text string) {
 	case strings.HasPrefix(text, "/new"):
 		a.id = id("fake-")
 		a.talk = filepath.Join(home(), a.id+".talk")
-		a.call(map[string]any{"what": "hello", "text": "cleared"})
+		a.greet("cleared")
 		return
 	case strings.HasPrefix(text, "/resume "): // moves to a conversation that exists already
 		a.id = strings.TrimSpace(strings.TrimPrefix(text, "/resume "))
 		a.talk = filepath.Join(home(), a.id+".talk")
-		a.call(map[string]any{"what": "hello", "text": "resumed"})
+		a.greet("resumed")
 		return
 	case strings.HasPrefix(text, "/"):
 		a.say("UNKNOWN COMMAND "+text, "")
@@ -295,6 +318,10 @@ func (a *agent) enter(text string) {
 	stop := make(chan struct{}) // kept here: Escape may come before the turn has begun
 	a.busy, a.stop = "working", stop
 	a.mu.Unlock()
+	if a.hello != "" {
+		a.call(map[string]any{"what": "hello", "text": a.hello})
+		a.hello = ""
+	}
 	turn := id("t")
 	if b, err := os.ReadFile(filepath.Join(home(), "slow-submit")); err == nil { // a person's own slow hook
 		d, _ := time.ParseDuration(strings.TrimSpace(string(b)))
@@ -437,12 +464,19 @@ func (a *agent) act(text, turn string, stop chan struct{}) (reply, what string) 
 				}
 				return p
 			}
-			a.call(with("tool"))
+			_, err := os.Stat(filepath.Join(home(), "names-itself"))
+			if err == nil { // such an agent says nothing about a subagent's tools
+				delete(about, "call")
+			} else {
+				a.call(with("tool"))
+			}
 			var got struct{ Decision string }
 			json.Unmarshal(a.call(with("ask")), &got)
 			if got.Decision == "allow" {
 				exec.Command("sh", "-c", rest).Run()
-				a.call(with("tool-done"))
+				if about["call"] != nil {
+					a.call(with("tool-done"))
+				}
 			}
 		}()
 		return "a helper is on it", "idle"

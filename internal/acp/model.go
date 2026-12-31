@@ -32,6 +32,7 @@ type entry struct {
 	Tool   agent.Tool
 	Status toolStatus
 
+	own        bool // known from a request for permission only, and named by us
 	background bool // work of a subagent, which goes on when the turn ends
 }
 

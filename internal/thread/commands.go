@@ -185,6 +185,9 @@ func Choices() []Choice {
 func Probe(ctx context.Context) []Probed {
 	out := []Probed{}
 	for _, a := range agent.ThreadAdapters() {
+		if agent.NamesItself(a) {
+			continue // see run
+		}
 		bin, err := exec.LookPath(a.BinaryName())
 		if err != nil {
 			continue

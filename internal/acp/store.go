@@ -35,7 +35,7 @@ type record struct {
 // conversation is one of the agent's own. A person who clears or changes the conversation in the
 // terminal adds one to the chain.
 type conversation struct {
-	ID    string `json:"id"`
+	ID    string `json:"id"` // "" until an agent that names it itself has done so
 	File  string `json:"file,omitempty"`
 	Since int64  `json:"since,omitempty"` // when the terminal came to it, in ns. What was there before is not ours
 	Begun bool   `json:"begun,omitempty"` // it has at least one message, so it must have a transcript
@@ -195,7 +195,7 @@ func sweep(state string) {
 			continue
 		}
 		r, err := readRecord(folder)
-		if err != nil || r.begun() || time.Since(r.CreatedAt) < 24*time.Hour {
+		if err != nil || r.begun() || r.last().ID == "" && wasUsed(folder) || time.Since(r.CreatedAt) < 24*time.Hour {
 			continue
 		}
 		if h, err := thread.FindHost(state, e.Name()); err == nil && h.Sweep() {
@@ -205,6 +205,52 @@ func sweep(state string) {
 			h.Release()
 		}
 	}
+}
+
+// wasUsed says whether an agent that names its conversations itself has told a name that nobody has
+// written down. Then somebody typed in its terminal, and this folder is the way back to it.
+func wasUsed(folder string) bool {
+	spools, _ := filepath.Glob(filepath.Join(folder, "gen-*", "hooks.jsonl"))
+	return slices.ContainsFunc(spools, func(f string) bool {
+		st, err := os.Stat(f)
+		return err == nil && st.Size() > 0
+	})
+}
+
+// sessionsOf reads which conversations an agent that has ended was in, from its hooks.
+func sessionsOf(talk agent.Session) (out []conversation) {
+	for c := (agent.Cursor{}); ; {
+		events, next, err := talk.Events(c)
+		for _, e := range events {
+			if e.Type == agent.EventSession {
+				out = append(out, conversation{ID: e.Session, Since: e.At.UnixNano()})
+			}
+		}
+		if err != nil || next == c {
+			return out
+		}
+		c = next
+	}
+}
+
+// follow adds the conversations that came after the last known one. The owner may have died before it
+// wrote them down.
+func (r *record) follow(seen []conversation) (changed bool) {
+	known := r.last().Since
+	for _, c := range seen {
+		if c.Since <= known {
+			continue
+		}
+		if last := r.last(); last.ID == "" {
+			last.ID, last.Since = c.ID, c.Since
+		} else if last.ID != c.ID {
+			r.Conversations = append(r.Conversations, c)
+		} else {
+			continue
+		}
+		changed = true
+	}
+	return changed
 }
 
 // AttachCommand opens a session's terminal. It is for a person to copy.

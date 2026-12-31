@@ -71,6 +71,8 @@ type ThreadAdapter interface {
 	Plan(bin string, in ThreadLaunch) ([]string, error)
 	// Environ removes what belongs to another session of the agent and adds what a thread needs.
 	Environ(env []string) []string
+	// NewSessionID is the id a new conversation gets, or "" when the agent names it itself. Such an
+	// agent tells the id with its first message, and until then only its screen says that it is ready.
 	NewSessionID() string
 	// SessionFile is where the conversation is kept, or "" when there is none.
 	SessionFile(id string) (string, error)
@@ -102,6 +104,8 @@ type Session interface {
 	Answer(requestID string, a Answer) error
 	// Blocked names a start-up dialog that only a person can answer, or "".
 	Blocked() string
+	// Ready says that the input box is there.
+	Ready() bool
 }
 
 // Runtime is what vibecast started.
@@ -197,6 +201,9 @@ type Answer struct {
 	Answers  json.RawMessage `json:"answers,omitempty"`
 }
 
+// NamesItself says that the agent chooses the ids of its conversations.
+func NamesItself(a ThreadAdapter) bool { return a.NewSessionID() == "" }
+
 func ThreadFor(kind Kind) (ThreadAdapter, error) {
 	for _, a := range ThreadAdapters() {
 		if a.Kind() == kind {
@@ -207,7 +214,7 @@ func ThreadFor(kind Kind) (ThreadAdapter, error) {
 }
 
 func ThreadAdapters() []ThreadAdapter {
-	return []ThreadAdapter{claudeThread{}, fakeThread{}}
+	return []ThreadAdapter{claudeThread{}, codexThread{}, fakeThread{}}
 }
 
 // ── The id line ──────────────────────────────────────────────────────────────

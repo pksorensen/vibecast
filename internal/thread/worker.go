@@ -107,6 +107,9 @@ func run(ctx context.Context, s *Spec, t timing) (int, error) {
 	if err != nil {
 		return ExitOther, err
 	}
+	if agent.NamesItself(a) { // a thread is known by an id from before its first message
+		return ExitOther, fmt.Errorf("%s cannot run threads yet, only vibecast acp", s.AgentKind)
+	}
 	dir, err := openThreadDir(s.StateDir, s.ThreadID, s.Generation)
 	if err != nil {
 		return ExitOther, err

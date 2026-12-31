@@ -19,7 +19,7 @@ import (
 // times counts how often the agent was told a text.
 func (f *fixture) times(session, text string) (n int) {
 	f.t.Helper()
-	b, err := os.ReadFile(filepath.Join(f.agent, session+".talk"))
+	b, err := os.ReadFile(filepath.Join(f.agent, f.conversation(session)+".talk"))
 	if err != nil {
 		f.t.Fatal(err)
 	}

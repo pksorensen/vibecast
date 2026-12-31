@@ -653,7 +653,9 @@ func TestIdempotencyKey(t *testing.T) {
 	// The agent's transcript remembers it, also when the process does not, and when the person
 	// has moved on to a new conversation.
 	f.types(s, "/new")
-	c.update("a notice", func(u update) bool { return u.Update.SessionUpdate == "notice" })
+	if !f.late {
+		c.update("a notice", func(u update) bool { return u.Update.SessionUpdate == "notice" })
+	}
 	c.kill()
 	c = f.start().greet()
 	c.ok(c.do("session/resume", obj{"sessionId": s, "cwd": f.folder}))
@@ -672,8 +674,7 @@ func TestANewConversationInTheTerminal(t *testing.T) {
 	c.say(s, "before")
 	c.idle()
 	f.types(s, "/new")
-	c.update("a notice", func(u update) bool { return u.Update.SessionUpdate == "notice" })
-	c.say(s, "after")
+	c.changed(s, "after")
 	c.says("heard: after")
 	c.idle()
 	live := c.conversation(0, s)
@@ -686,6 +687,21 @@ func TestANewConversationInTheTerminal(t *testing.T) {
 	c.idle()
 }
 
+// changed sends the first message after a person changed the conversation, and expects the notice.
+// An agent that names its conversations itself says so only with that message.
+func (c *client) changed(session, text string) {
+	c.t.Helper()
+	notice := func(u update) bool { return u.Update.SessionUpdate == "notice" }
+	if c.late {
+		time.Sleep(time.Second)
+		c.call("session/prompt", said(session, text))
+		c.update("a notice", notice)
+		return
+	}
+	c.update("a notice", notice)
+	c.say(session, text)
+}
+
 // What was in a conversation before the terminal came to it belongs to another session.
 func TestAnotherSessionsConversationIsNotShown(t *testing.T) {
 	f := setup(t)
@@ -696,9 +712,8 @@ func TestAnotherSessionsConversationIsNotShown(t *testing.T) {
 	c.ok(c.do("session/close", obj{"sessionId": other}))
 	c.say(s, "mine")
 	c.idle()
-	f.types(s, "/resume "+other)
-	c.update("a notice", func(u update) bool { return u.Update.SessionUpdate == "notice" })
-	c.say(s, "go on")
+	f.types(s, "/resume "+f.conversation(other))
+	c.changed(s, "go on")
 	c.says("heard: go on")
 	c.idle()
 	c.ok(c.do("session/close", obj{"sessionId": s}))
@@ -763,7 +778,7 @@ func TestListAndClose(t *testing.T) {
 
 	// The agent forgets its old conversations, and then there is nothing to resume.
 	c.ok(c.do("session/close", obj{"sessionId": b}))
-	os.Remove(filepath.Join(f.agent, b+".talk"))
+	os.Remove(filepath.Join(f.agent, f.conversation(b)+".talk"))
 	if got := list(obj{}); !slices.Equal(got, []string{a}) {
 		t.Errorf("after the transcript went: %v", got)
 	}
@@ -951,7 +966,7 @@ func TestASessionHasOneOwner(t *testing.T) {
 
 	// And neither may two agents write one conversation.
 	d.ok(d.do("session/close", obj{"sessionId": s}))
-	a := exec.Command(filepath.Join(binDir, "vibecast-fake-agent"), "--hook", "true", "--resume", s)
+	a := exec.Command(filepath.Join(binDir, "vibecast-fake-agent"), "--hook", "true", "--resume", f.conversation(s))
 	a.Env, a.Dir = f.environ(), f.folder
 	hold, _ := a.StdinPipe()
 	if err := a.Start(); err != nil {
@@ -990,7 +1005,7 @@ func TestCommandLine(t *testing.T) {
 	if out, code := run("list", "--json"); code != 0 || !strings.Contains(out, s) || !strings.Contains(out, `"title"`) {
 		t.Errorf("list: %d %s", code, out)
 	}
-	if out, code := run("attach", s); code != 0 || !strings.Contains(out, "vibecast-fake-agent --resume "+s) {
+	if out, code := run("attach", s); code != 0 || !strings.Contains(out, "vibecast-fake-agent --resume "+f.conversation(s)) {
 		t.Errorf("attach: %d %s", code, out)
 	}
 	for _, bad := range [][]string{{"attach", "nobody"}, {"--agent", "nobody"}, {"--keep", "-1s"}, {"--keep"}, {"what"}} {

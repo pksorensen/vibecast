@@ -8,11 +8,12 @@ no agent SDK and no headless mode.
 > Protocol version 2 only. The automatic tests use the fake agent. On 2026-12-31 it was also tried by
 > hand with claude 2.1.358: permissions, questions with and without a form, cancel, a turn typed in the
 > terminal, a queued prompt, a client killed while a permission was open, replay with the same ids
-> and a retried prompt.
+> and a retried prompt. The same day the same list, without the questions, was tried with codex 0.170.0,
+> and also a refused edit, a command left in the background, a subagent and `/new`.
 
 | Command | Purpose |
 | --- | --- |
-| `vibecast acp [--agent claude\|fake] [--keep 30m]` | Speak ACP on stdin and stdout until the client leaves |
+| `vibecast acp [--agent claude\|codex\|fake] [--keep 30m]` | Speak ACP on stdin and stdout until the client leaves |
 | `vibecast acp list [--json]` | The sessions, with folder, title and whether the agent runs |
 | `vibecast acp attach SESSION` | Open the terminal of a session. Leave it with Ctrl-b d |
 
@@ -46,13 +47,17 @@ the `updates` field of what they post to `/api/lives/metadata` (`internal/acp/up
 
 ## Sessions
 
-- The ACP `sessionId` is the agent's own conversation id, so the agent's own resume finds it.
+- With claude the ACP `sessionId` is the agent's own conversation id. Codex chooses the id itself, and tells
+  it only with the first message (`agent.NamesItself`). The `sessionId` is then ours, and `session.json` has
+  the agent's id once it is known. If vibecast is killed before it saved that id, the next one finds it in
+  the hook spool of the last launch.
 - `session/new` starts the agent at once and answers when it is ready. A missing sign-in or a
   blocked start is therefore an error there, not a surprise at the first prompt. When the agent asks
   whether to trust the folder, the error says to run it there once by hand.
 - `session/resume` reads the history from the agent's transcript. It takes over an agent that still
   runs. Otherwise the agent starts at the next prompt.
-- `/clear` in the terminal gives a new conversation id. The `sessionId` stays, the chain of
+- `/clear` in claude and `/new` in codex give a new conversation id. With codex the notice about it comes with
+  the first message after it. The `sessionId` stays, the chain of
   conversations is kept in `session.json`, and replay goes through all of them. What a conversation held
   before the terminal came to it is not the session's, and is not replayed.
 - A person's turns are reported like any other: a `user_message`, `running`, the answer, `idle`.
@@ -168,6 +173,25 @@ minds the lock only when the launch file has `keep`, which `vibecast thread` nev
 The transcript belongs to the agent and is the only record of the conversation. A session that was
 never prompted is removed after a day.
 
+## Codex
+
+Codex 0.170 or later. It runs with the person's own `CODEX_HOME`: sign-in, model and settings are theirs.
+
+- Its own conversation file says what was said, which tools ran and how a turn ended. Hooks give only three
+  things: the conversation's id, the receipt for a message, and permission requests. A turn that failed has
+  no hook at all.
+- The hooks are given on the command line and not written to the person's settings. Codex is asked for their
+  hashes (`codex app-server`, `hooks/list`), and exactly those are trusted for the launch. Other hooks, also
+  those of the repository, still need the person's approval in codex.
+- A side conversation (`/side`) is not followed. Messages wait until it is closed.
+- Codex asks before it leaves its sandbox, and not before each command. How wide the sandbox is comes from
+  the person's settings; in a folder that codex does not trust it may only read. Where the sandbox cannot
+  run, as in many containers, each command fails first and is then asked about.
+- A hook's request does not say which call it is about. It is matched on the command.
+- Variables that begin with `PKS_` are kept from agents, except `PKS_CODEX_TOKEN`, which codex needs when
+  `pks codex` provides its model.
+- Codex works in `vibecast acp` only. `vibecast thread` refuses an agent that names its own conversations.
+
 ## Limits
 
 Not advertised, or answered with an error: protocol version 1 (`-32022`), MCP servers, system
@@ -179,7 +203,10 @@ else it comes from the Go build information.
 - Whole messages, no streaming of single words. No thoughts.
 - Tool calls have title, kind and status, but no output, diff or location. A subagent's own tool calls
   are not shown.
+- The exception is a subagent's call that needs permission. It is shown while it happens and not replayed. Codex
+  does not tell how such a call went, so `completed` means that it was allowed.
 - Background work is not listed. It only keeps a dropped session alive.
+- A command that codex leaves running in the background is `completed` when the turn ends.
 - A prompt during a turn waits for the next one; it does not steer the current.
 - Branches that a person rewound away from are still replayed.
 - A tool the client rejected is `failed`. If the agent's transcript has no end for it, a later replay says
@@ -206,6 +233,9 @@ go build -o $B/vibecast . && go build -o $B/vibecast-fake-agent ./tools/fake-age
 VIBECAST_TEST_BIN=$B go test ./internal/agent ./internal/acp
 VIBECAST_TEST_BIN=$B go test ./internal/thread    # about 5 minutes
 ```
+
+With `VIBECAST_TEST_NAMES_ITSELF=1` the tests in `internal/acp` run with a fake that chooses its
+conversation ids like codex does. Run them both ways.
 
 By hand:
 
@@ -234,4 +264,5 @@ makes about six small synced writes, so a stalled disk can also use up the kit's
 Compare the requirements that passed, not only the verdict, since a requirement that was skipped also
 counts as conforming. No `thread exec` may be left a few seconds after a run.
 
-A new agent is ready for ACP when it has a `ThreadAdapter` and passes the same two runs.
+A new agent is ready for ACP when it has a `ThreadAdapter`, the two runs pass with a fake that has its habits
+(a file `names-itself` in `$FAKE_AGENT_HOME` gives it those of codex), and it has been tried by hand.

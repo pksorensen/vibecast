@@ -50,6 +50,9 @@ func (p Process) Alive() bool {
 
 // openWith finds a living process started with one of flags followed by the session id.
 func openWith(id string, flags ...string) int {
+	if id == "" {
+		return 0
+	}
 	entries, _ := os.ReadDir("/proc")
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
