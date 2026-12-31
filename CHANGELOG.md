@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.46](https://github.com/pksorensen/vibecast/compare/v0.1.45...v0.1.46) (2026-12-31)
+
+
+### Features
+
+* tell the server what the agent does as ACP session updates ([1b493f6](https://github.com/pksorensen/vibecast/commit/1b493f61929522de73b5954d2fdbf228a736ced5))
+
 ## [0.1.45](https://github.com/pksorensen/vibecast/compare/v0.1.44...v0.1.45) (2026-12-31)
 
 
