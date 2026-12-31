@@ -28,8 +28,21 @@ log goes to stderr.
 | `internal/acp` | Sessions, prompts and receipts (`session.go`, `model.go`, `hub.go`), which know no protocol version. JSON-RPC (`rpc.go`). Version 2 of the protocol (`v2.go`) |
 
 The core tells its front two separate things: "this prompt is in the conversation" and "the work has
-ended". Version 2 answers a prompt on the first, version 1 on the second. Keep it that way, and keep
-protocol names and error codes out of the core.
+ended". A prompt is answered on the first; the second is a `state_update`. Keep protocol names and
+error codes out of the core. Version 2 is the only one we speak, and version 1 will not be added.
+
+## The same messages from an assembly line job
+
+A job runs the agent through its hooks and not through `vibecast acp`. The hooks put the same objects in
+the `updates` field of what they post to `/api/lives/metadata` (`internal/acp/updates.go`): what
+`session/update` has in `update`, for `user_message`, `agent_message` and `tool_call_update`.
+
+- `_meta["dk.agentics/at"]` is when it happened. Hooks run side by side, so calls arrive in any order.
+- An object with a known `messageId` or `toolCallId` fills in the one before it. A tool that has ended stays ended.
+- The field is only sent to a server that has answered `"takesUpdates": true` to an earlier post in the same
+  session. An older server would pass it on to viewers without hiding secrets.
+- A title is not cut to size, so the receiver can find the secrets in it before it cuts.
+- `updates` is missing when there is nothing to tell.
 
 ## Sessions
 
@@ -160,8 +173,8 @@ never prompted is removed after a day.
 Not advertised, or answered with an error: protocol version 1 (`-32022`), MCP servers, system
 prompts, images and embedded files, configuration options, titles, fork, delete.
 
-The capabilities sent are exactly `{"session": {}}`. `info.version` comes from the Go build
-information, else it is `dev`.
+The capabilities sent are exactly `{"session": {}}`. `info.version` is set by the release build,
+else it comes from the Go build information.
 
 - Whole messages, no streaming of single words. No thoughts.
 - Tool calls have title, kind and status, but no output, diff or location. A subagent's own tool calls

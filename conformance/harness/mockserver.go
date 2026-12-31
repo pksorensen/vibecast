@@ -155,7 +155,7 @@ func (m *MockServer) routes(mux *http.ServeMux) {
 			}
 		}
 		m.mu.Unlock()
-		writeJSON(w, map[string]any{"ok": true})
+		writeJSON(w, map[string]any{"ok": true, "takesUpdates": true})
 	})
 
 	// Per-session pending-answer (GET /api/lives/sessions/{id}/pending-answer): serves a

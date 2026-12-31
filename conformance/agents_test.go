@@ -463,6 +463,40 @@ func scenarioC05(t *testing.T, agent string) {
 		return err == nil && strings.Contains(string(b), nonce)
 	})
 	t.Logf("write tool pair observed (toolUseId=%s) and %s written to workspace", useID, fname)
+
+	// The same in the format of ACP: the tool with a name, its end, and what was said after.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("ACP updates: %v", acpUpdates(mock, sess.SessionID))
+		}
+	})
+	waitFor(t, 30*time.Second, "ACP updates for the tool", func() bool {
+		var started, ended, said bool
+		for _, u := range acpUpdates(mock, sess.SessionID) {
+			said = said || u["sessionUpdate"] == "agent_message"
+			if u["toolCallId"] != useID {
+				continue
+			}
+			title, _ := u["title"].(string)
+			started = started || strings.Contains(title, ": ")
+			ended = ended || u["status"] == "completed"
+		}
+		return started && ended && (said || agent == "pi") // pi often says nothing after a tool
+	})
+}
+
+// acpUpdates returns the objects in the "updates" fields a session has sent.
+func acpUpdates(mock *harness.MockServer, sessionID string) []map[string]any {
+	var out []map[string]any
+	for _, e := range mock.MetadataPosts() { // any hook may be the one that finds a message
+		list, _ := e.Decoded["updates"].([]any)
+		for _, u := range list {
+			if m, ok := u.(map[string]any); ok && e.Decoded["sessionId"] == sessionID {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 // scenarioC06 (turn-complete): after the agent replies, vibecast must observe the turn
@@ -508,6 +542,14 @@ func scenarioC06(t *testing.T, agent string) {
 				continue
 			}
 			if _, ok := e.Decoded["transcriptLines"]; ok {
+				return true
+			}
+		}
+		return false
+	})
+	waitFor(t, 10*time.Second, "the reply as an ACP update", func() bool {
+		for _, u := range acpUpdates(mock, sess.SessionID) {
+			if id, _ := u["messageId"].(string); id != "" && u["sessionUpdate"] == "agent_message" && strings.Contains(fmt.Sprint(u["content"]), nonce) {
 				return true
 			}
 		}

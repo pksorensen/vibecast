@@ -252,6 +252,10 @@ func readTranscriptIncrement(streamID, transcriptPath string) []map[string]inter
 		if t, ok := entry["type"].(string); ok && meaningfulTypes[t] {
 			lines = append(lines, entry) // claude-native transcript line
 		} else if norm, ok := normalizeCodexRolloutLine(entry); ok {
+			norm["uuid"] = fmt.Sprintf("row%d", newOffset) // codex rows have no id
+			if at, ok := entry["timestamp"].(string); ok {
+				norm["timestamp"] = at
+			}
 			lines = append(lines, norm) // codex rollout line → canonical claude shape
 		}
 	}
@@ -477,6 +481,7 @@ func hookPostMetadataResponse(sf *types.SessionFile, payload []byte) []byte {
 		return nil
 	}
 	util.DebugLog("hookPostMetadata: success (200)")
+	noteTakesUpdates(sf.SessionID, body)
 	return body
 }
 
@@ -506,7 +511,7 @@ func handleHookPrompt() {
 		}
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, "")
 	HookPostMetadata(sf, payload)
 
 	// A new prompt starts a fresh stop cycle; the previous cycle's blocks are spent.
@@ -558,7 +563,7 @@ func handleHookSession() {
 		p["transcriptLines"] = tl
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, "")
 	HookPostMetadata(sf, payload)
 
 	broadcastID := sf.BroadcastID
@@ -725,6 +730,7 @@ func handleHookTool() {
 		ToolName  string          `json:"tool_name"`
 		ToolInput json.RawMessage `json:"tool_input"`
 		ToolUseID string          `json:"tool_use_id"`
+		AgentID   string          `json:"agent_id"` // the subagent that uses the tool
 	}
 	if err := json.Unmarshal(stdinData, &hookInput); err != nil {
 		os.Exit(0)
@@ -814,7 +820,7 @@ func handleHookTool() {
 		p["transcriptLines"] = tl
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, hookInput.AgentID)
 	HookPostMetadata(sf, payload)
 	os.Exit(0)
 }
@@ -829,6 +835,7 @@ func handleHookPostTool() {
 		ToolInput    json.RawMessage `json:"tool_input"`
 		ToolResponse json.RawMessage `json:"tool_response"`
 		ToolUseID    string          `json:"tool_use_id"`
+		AgentID      string          `json:"agent_id"` // the subagent that used the tool
 	}
 	if err := json.Unmarshal(stdinData, &hookInput); err != nil {
 		util.DebugLog("[post-tool] json unmarshal error: %v", err)
@@ -878,7 +885,7 @@ func handleHookPostTool() {
 		p["transcriptLines"] = transcriptLines
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, hookInput.AgentID)
 	util.DebugLog("[post-tool] checkpoint D: posting metadata for tool_use_end %s", hookInput.ToolUseID)
 	HookPostMetadata(sf, payload)
 	util.DebugLog("[post-tool] checkpoint E: done")
@@ -930,7 +937,7 @@ func handleHookSubagentStart() {
 		p["transcriptLines"] = tl
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, "")
 	HookPostMetadata(sf, payload)
 
 	// Inject additionalContext into the subagent if a suffix is configured
@@ -984,7 +991,7 @@ func handleHookSubagentStop() {
 		}
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, "")
 	HookPostMetadata(sf, payload)
 	os.Exit(0)
 }
@@ -1057,16 +1064,20 @@ func handleHookTaskCompleted() {
 // transcript holds only the user prompt; the assistant line lands milliseconds
 // later). A single read at Stop therefore loses the final response from the activity
 // feed. This keeps consuming increments — the cursor advances each read, so the
-// late-flushed assistant line is picked up exactly once — until an assistant text
-// block or usage appears, or the deadline elapses. Turns that legitimately end with
-// no assistant text pay the full (bounded) wait; that case is rare.
-func waitForFinalAssistant(streamID, transcriptPath string, timeout time.Duration) (lines []map[string]interface{}, text string, usage map[string]interface{}) {
+// late-flushed assistant line is picked up exactly once — until the final message
+// appears, or the deadline elapses. The final message is what the Stop hook was told
+// it is. An increment may hold an earlier text, or a tool call with its usage, so
+// "some text" is not enough; it is only the rule when final is empty. Turns that
+// legitimately end with no assistant text pay the full (bounded) wait; that is rare.
+func waitForFinalAssistant(streamID, transcriptPath, final string, timeout time.Duration) (lines []map[string]interface{}, text string, usage map[string]interface{}) {
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	final = squeeze(final)
 	lines = readTranscriptIncrement(streamID, transcriptPath)
 	deadline := time.Now().Add(timeout)
 	for {
 		text = extractAssistantText(lines)
 		usage = extractUsageFromTranscript(lines)
-		if text != "" || usage != nil {
+		if final == "" && (text != "" || usage != nil) || final != "" && strings.Contains(squeeze(text), final) {
 			return
 		}
 		if !time.Now().Before(deadline) {
@@ -1230,7 +1241,7 @@ func turnEndPayload(cwd, answer string) map[string]string {
 func handleHookStop() {
 	stdinData, sf, cwd, transcriptPath, _ := hookReadStdinAndFindSession()
 
-	transcriptLines, text, usage := waitForFinalAssistant(sf.SessionID, transcriptPath, 2*time.Second)
+	transcriptLines, text, usage := waitForFinalAssistant(sf.SessionID, transcriptPath, finalAnswer(stdinData, ""), 2*time.Second)
 
 	// Fallback for agents without a Claude-format transcript to parse (pi, whose session JSONL is
 	// its own format): the Stop hook payload carries last_assistant_message + transcript_lines
@@ -1267,7 +1278,7 @@ func handleHookStop() {
 		if len(transcriptLines) > 0 {
 			p["transcriptLines"] = transcriptLines
 		}
-		payload, _ := json.Marshal(p)
+		payload := withUpdates(sf, p, "")
 		HookPostMetadata(sf, payload)
 	}
 
@@ -1637,7 +1648,7 @@ func handleHookPreCompact() {
 		p["transcriptLines"] = tl
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, "")
 	HookPostMetadata(sf, payload)
 	os.Exit(0)
 }
@@ -1675,7 +1686,7 @@ func handleHookPostCompact() {
 		p["transcriptLines"] = tl
 	}
 
-	payload, _ := json.Marshal(p)
+	payload := withUpdates(sf, p, "")
 	HookPostMetadata(sf, payload)
 	os.Exit(0)
 }

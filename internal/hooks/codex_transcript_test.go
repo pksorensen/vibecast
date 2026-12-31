@@ -40,7 +40,7 @@ func TestCodexRollout_AssistantExtracted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	lines, text, _ := waitForFinalAssistant("stream-codex", tp, 500*time.Millisecond)
+	lines, text, _ := waitForFinalAssistant("stream-codex", tp, "", 500*time.Millisecond)
 
 	if !strings.Contains(text, "CONFORMcodex01") {
 		t.Fatalf("expected codex assistant nonce in text, got %q", text)

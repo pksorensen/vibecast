@@ -192,7 +192,13 @@ func (f *v2) initialize(o object) (any, *rpcError) {
 	}, nil
 }
 
+// Version is set by the release build.
+var Version string
+
 func buildVersion() string {
+	if Version != "" {
+		return Version
+	}
 	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" && b.Main.Version != "(devel)" {
 		return b.Main.Version
 	}
@@ -426,17 +432,23 @@ func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 func textBlocks(s string) []any { return []any{map[string]any{"type": "text", "text": s}} }
 
 func (f *v2) entry(session string, e *entry) {
+	f.conn.notify("session/update", map[string]any{"sessionId": session, "update": entryUpdate(e)})
+}
+
+func entryUpdate(e *entry) map[string]any {
 	switch e.Kind {
 	case userEntry:
 		var content any = textBlocks(e.Text)
 		if e.Blocks != nil {
 			content = e.Blocks
 		}
-		f.update(session, "user_message", map[string]any{"messageId": e.ID, "content": content})
+		return map[string]any{"sessionUpdate": "user_message", "messageId": e.ID, "content": content}
 	case agentEntry:
-		f.update(session, "agent_message", map[string]any{"messageId": e.ID, "content": textBlocks(e.Text)})
-	case toolEntry:
-		f.update(session, "tool_call_update", toolFields(e))
+		return map[string]any{"sessionUpdate": "agent_message", "messageId": e.ID, "content": textBlocks(e.Text)}
+	default:
+		u := toolFields(e)
+		u["sessionUpdate"] = "tool_call_update"
+		return u
 	}
 }
 
@@ -449,11 +461,14 @@ func toolFields(e *entry) map[string]any {
 	if e.Status == toolRunning {
 		status = "in_progress"
 	}
-	title := e.Tool.Name
-	if s := firstLine(e.Tool.Summary, 120); s != "" {
-		title = e.Tool.Name + ": " + s
+	return map[string]any{"toolCallId": e.ID, "name": e.Tool.Name, "title": toolTitle(e, 120), "kind": kind, "status": status}
+}
+
+func toolTitle(e *entry, max int) string {
+	if s := firstLine(e.Tool.Summary, max); s != "" {
+		return e.Tool.Name + ": " + s
 	}
-	return map[string]any{"toolCallId": e.ID, "name": e.Tool.Name, "title": title, "kind": kind, "status": status}
+	return e.Tool.Name
 }
 
 func (f *v2) state(session string, st workState, how outcome, why *Problem) {

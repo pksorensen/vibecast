@@ -7,6 +7,8 @@ NPM_DIR="$CLI_DIR/npm"
 
 echo "Building vibecast binaries..."
 
+VERSION="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$NPM_DIR/vibecast/package.json" | head -1)"
+
 # Build matrix: GOOS GOARCH npm-package-dir
 targets=(
   "linux   amd64  linux-x64"
@@ -20,7 +22,7 @@ for target in "${targets[@]}"; do
   echo "  Compiling ${goos}/${goarch} → npm/${dir}/bin/vibecast"
 
   GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-    go build -C "$CLI_DIR" -o "$NPM_DIR/$dir/bin/vibecast" .
+    go build -C "$CLI_DIR" -ldflags "-X github.com/pksorensen/vibecast/internal/acp.Version=$VERSION" -o "$NPM_DIR/$dir/bin/vibecast" .
 
   chmod +x "$NPM_DIR/$dir/bin/vibecast"
 

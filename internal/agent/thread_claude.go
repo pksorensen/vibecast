@@ -311,7 +311,7 @@ func claudeToolSummary(input json.RawMessage) string {
 	if json.Unmarshal(input, &in) != nil {
 		return ""
 	}
-	for _, k := range []string{"command", "file_path", "notebook_path", "pattern", "url", "query", "plan"} {
+	for _, k := range []string{"command", "file_path", "notebook_path", "pattern", "url", "query", "plan", "path"} {
 		var s string
 		if json.Unmarshal(in[k], &s) == nil && s != "" {
 			return s

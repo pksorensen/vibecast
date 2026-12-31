@@ -46,7 +46,7 @@ func TestWaitForFinalAssistant_LateFlush(t *testing.T) {
 		appendLine(t, tp, assistantLine)
 	}()
 
-	lines, text, usage := waitForFinalAssistant("stream-late", tp, 2*time.Second)
+	lines, text, usage := waitForFinalAssistant("stream-late", tp, "", 2*time.Second)
 
 	if !strings.Contains(text, "CONFORMdeadbeef") {
 		t.Fatalf("expected assistant nonce in text, got %q", text)
@@ -75,7 +75,7 @@ func TestWaitForFinalAssistant_AlreadyPresent(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, text, usage := waitForFinalAssistant("stream-present", tp, 2*time.Second)
+	_, text, usage := waitForFinalAssistant("stream-present", tp, "", 2*time.Second)
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 		t.Fatalf("returned in %v — should be near-immediate when assistant already present", elapsed)
 	}
@@ -99,7 +99,7 @@ func TestWaitForFinalAssistant_NoAssistant(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, text, usage := waitForFinalAssistant("stream-none", tp, 300*time.Millisecond)
+	_, text, usage := waitForFinalAssistant("stream-none", tp, "", 300*time.Millisecond)
 	elapsed := time.Since(start)
 	if text != "" || usage != nil {
 		t.Fatalf("expected empty result, got text=%q usage=%v", text, usage)
@@ -109,5 +109,25 @@ func TestWaitForFinalAssistant_NoAssistant(t *testing.T) {
 	}
 	if elapsed > 1500*time.Millisecond {
 		t.Fatalf("exceeded bounded wait (%v)", elapsed)
+	}
+}
+
+// TestWaitForFinalAssistant_ToolFirst: the increment already holds a text and a tool call with usage
+// when Stop fires. Neither is the final message, which comes a moment later.
+func TestWaitForFinalAssistant_ToolFirst(t *testing.T) {
+	t.Setenv("VIBECAST_HOME", t.TempDir())
+	tp := filepath.Join(t.TempDir(), "transcript.jsonl")
+	seed := `{"type":"assistant","message":{"content":[{"type":"text","text":"I look first."},{"type":"tool_use","id":"t1","name":"Write","input":{}}],"usage":{"output_tokens":3}}}` + "\n"
+	if err := os.WriteFile(tp, []byte(seed), 0644); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		appendLine(t, tp, assistantLine)
+	}()
+
+	lines, text, _ := waitForFinalAssistant("stream-tool", tp, "CONFORMdeadbeef\n", 2*time.Second)
+	if len(lines) != 2 || !strings.Contains(text, "CONFORMdeadbeef") {
+		t.Fatalf("want the tool row and the final message, got %d rows and %q", len(lines), text)
 	}
 }
