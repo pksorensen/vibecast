@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.45](https://github.com/pksorensen/vibecast/compare/v0.1.44...v0.1.45) (2026-12-31)
+
+
+### Features
+
+* **acp:** speak the Agent Client Protocol upwards with `vibecast acp` ([0f69bbc](https://github.com/pksorensen/vibecast/commit/0f69bbc2a9d9b715e0e026626d93d5d691de0568))
+
 ## [0.1.44](https://github.com/pksorensen/vibecast/compare/v0.1.43...v0.1.44) (2026-12-28)
 
 
